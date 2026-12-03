@@ -22,8 +22,9 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 COPY src/ src/
 COPY backend/app/ backend/app/
 COPY --from=frontend /build/frontend/dist frontend/dist
-# Not root; a home folder for yfinance's cache
-RUN useradd --create-home app
+# Not root; a home folder for yfinance's cache, and backend/logs for app.log (app/core/logging_config.py),
+# which the app creates at start-up and could not create in a folder owned by root
+RUN useradd --create-home app && mkdir -p /app/backend/logs && chown app /app/backend/logs
 USER app
 ENV MARKET=multi_asset FRONTEND_DIST=/app/frontend/dist
 WORKDIR /app/backend
