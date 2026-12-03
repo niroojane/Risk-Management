@@ -66,8 +66,6 @@ GITHUB_BRANCH=main
 ```
 Never put credentials in `config.py`; its defaults stay empty.
 
-`FRONTEND_DIST`, set only in the root `Dockerfile`, makes the API serve the built frontend on its own origin (`app/core/frontend.py`): any path outside `/api` gets a file of the build, or `index.html` for the client-side router. It is registered after the API routes. That container is the public demo of the multi-asset profile on Render's free plan (`render.yaml`, README): no credentials, so without `GITHUB_TOKEN` the upload route cannot write to GitHub.
-
 ## Market profiles
 
 `MARKET` (`app/core/market.py`) selects the profile:
