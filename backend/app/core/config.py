@@ -1,6 +1,6 @@
 """Backend configuration using Pydantic Settings"""
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The web app's single settings file, shared with the frontend: Risk Management/.env
@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     # WebSocket
     WS_HEARTBEAT_INTERVAL: int = 30
     WS_PRICE_UPDATE_INTERVAL: int = 5
+
+    # The built frontend (frontend/dist), served by the API on its own origin. Set in the Dockerfile for
+    # the public Yahoo demo (render.yaml); unset locally, where the frontend has its own Vite server
+    FRONTEND_DIST: Optional[Path] = None
 
     # CORS
     CORS_ORIGINS: List[str] = [

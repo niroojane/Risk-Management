@@ -4,7 +4,8 @@ Risk Management API for cryptocurrency portfolio management
 """
 from fastapi import FastAPI
 
-from .core.config import API_TITLE, API_VERSION, API_DESCRIPTION, API_V1_PREFIX
+from .core.config import API_TITLE, API_VERSION, API_DESCRIPTION, API_V1_PREFIX, settings
+from .core.frontend import mount_frontend
 from .core.logging_config import setup_logging
 from .core.exceptions import setup_exception_handlers
 from .core.middleware import setup_middlewares
@@ -31,6 +32,10 @@ setup_exception_handlers(app)
 
 # Include routers
 app.include_router(v1_router, prefix=API_V1_PREFIX)
+
+# The built frontend, last so its catch-all route never hides an API route (public Yahoo demo only)
+if settings.FRONTEND_DIST:
+    mount_frontend(app, settings.FRONTEND_DIST)
 
 # Register lifecycle events
 app.add_event_handler("startup", startup_event)

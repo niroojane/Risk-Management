@@ -1,0 +1,21 @@
+# Render Blueprint: the web app's Yahoo version (multi-asset) on Render's free plan, built from the
+# Dockerfile (README, "Public demo"). The crypto version is not deployed.
+# Free plan: sleeps after 15 minutes without visits (about a minute to wake), 512 MB RAM, 0.1 CPU.
+# Never add GITHUB_TOKEN here or in the dashboard: anyone using the site could then push files to the repo.
+services:
+  - type: web
+    name: risk-management-yahoo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: MARKET
+        value: multi_asset
+      # The ETF/ Excel portfolio, read from the public repository's raw URLs (no token needed)
+      - key: GITHUB_REPO_OWNER
+        value: niroojane
+      - key: GITHUB_REPO_NAME
+        value: Risk-Management
+      - key: GITHUB_BRANCH
+        value: main

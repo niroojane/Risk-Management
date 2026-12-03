@@ -170,6 +170,24 @@ The first launch creates `backend/.venv` and installs the Python and npm package
 
 **Share a temporary link:** double-click `share-yahoo.bat` (or `share-binance.bat`). It starts the app if needed, then prints a public `https://….trycloudflare.com` link (a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/), installed with winget on first use). The link works while your PC and its windows stay open, and changes each time. Anyone with it uses the app with your `.env` credentials, so only send it to people you trust.
 
+#### Public demo of the Yahoo version (free, on Render)
+
+`Dockerfile` builds the multi-asset version as one container: the frontend is built to call the API on its own address, and the backend serves it (`FRONTEND_DIST`). `render.yaml` deploys it on [Render](https://render.com)'s free plan, which needs no card. The address stays the same (`https://<service-name>.onrender.com`), and each push to `main` redeploys it. The crypto version is not deployed.
+
+1. Create a Render account and connect GitHub, giving access to this repository.
+2. In Render: **New > Blueprint**, pick this repository, then **Apply**. The first build takes a few minutes.
+
+No credentials are needed: prices come from Yahoo Finance and the `ETF/` Excel files are read from this public repository. Never add `GITHUB_TOKEN` to the service, or anyone using the site could push files to the repository with **Update Files**; without it, that button just reports that no token is set.
+
+What the free plan means for this app:
+
+- The service sleeps after 15 minutes without visits, and the next visit waits about a minute while it wakes. Prices are fetched again after each wake-up.
+- 512 MB of RAM and a tenth of a CPU. A normal session stays under 300 MB, but a VaR with very many iterations (100,000 × 20 draws peaked at about 450 MB locally) can run out of memory, and Render then restarts the service. Heavy computations are about ten times slower than on a PC.
+- Yahoo Finance sometimes limits requests from cloud servers. If prices fail to load on the site but work locally, that is the cause.
+- Settings such as the base currency are shared by everyone using the site at the same time.
+
+To try the container locally (with Docker installed): `docker build -t risk-yahoo .` then `docker run -p 8000:8000 -e GITHUB_REPO_OWNER=niroojane risk-yahoo` and open http://localhost:8000.
+
 ---
 
 ## 📏 Conventions
@@ -216,6 +234,8 @@ The first launch creates `backend/.venv` and installs the Python and npm package
 ├── start-yahoo.bat           # Web app, multi-asset version
 ├── share-binance.bat         # Temporary public link to the crypto version
 ├── share-yahoo.bat           # Temporary public link to the multi-asset version
+├── Dockerfile                # Public demo of the multi-asset version (one container)
+├── render.yaml               # Its free Render service
 ├── .env.example              # Web app settings template (copy to .env, not versioned)
 ├── SETUP.md                  # Detailed setup and troubleshooting
 ├── docs/                     # README media (crypto-web-app.gif)
