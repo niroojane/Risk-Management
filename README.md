@@ -4,6 +4,8 @@ Interactive portfolio management apps built with **ipywidgets** (Jupyter), **Str
 
 The analytics live in one shared library (`src/`) used by the notebooks, Streamlit and the web app's backend.
 
+🌐 **Live demo of the web app (multi-asset version, Yahoo Finance):** https://risk-management-e6pj.onrender.com. It runs on a free plan and sleeps when nobody uses it, so the first visit can take about a minute to load.
+
 ![Walkthrough of the web app on the crypto profile](docs/crypto-web-app.gif)
 
 *The web app on the crypto profile (Binance): investment universe, optimization and rolling backtest, P&L of the live portfolio, risk contribution, Value at Risk and market risk.*
@@ -172,7 +174,7 @@ The first launch creates `backend/.venv` and installs the Python and npm package
 
 #### Public demo of the Yahoo version (free, on Render)
 
-`Dockerfile` builds the multi-asset version as one container: the frontend is built to call the API on its own address, and the backend serves it (`FRONTEND_DIST`). `render.yaml` deploys it on [Render](https://render.com)'s free plan, which needs no card. The address stays the same (`https://<service-name>.onrender.com`), and each push to `main` redeploys it. The crypto version is not deployed.
+`Dockerfile` builds the multi-asset version as one container: the frontend is built to call the API on its own address, and the backend serves it (`FRONTEND_DIST`). `render.yaml` deploys it on [Render](https://render.com)'s free plan, which needs no card. The live site is https://risk-management-e6pj.onrender.com, and each push to `main` redeploys it. The crypto version is not deployed.
 
 1. Create a Render account and connect GitHub, giving access to this repository.
 2. In Render: **New > Blueprint**, pick this repository, then **Apply**. The first build takes a few minutes.
