@@ -141,6 +141,49 @@ def snapshot_positions(snapshots: list, prices: pd.DataFrame):
     return positions.groupby(level=0).sum(), quantities
 
 
+def merge_aliases(quantities: pd.DataFrame, prices: pd.DataFrame):
+    """(quantities, prices) with each rebranded ticker folded into its new one (TICKER_ALIASES).
+
+    A rebrand is a swap, not a trade: the old units count as new units (old / ratio)
+    priced at old price x ratio, so the book cost (old cost x ratio, see
+    book_cost_and_pnl) carries over and the swap adds no P&L. The days between the
+ticker and the first of the new one (coins in transit, no    last day of the old 
+    price) keep the last units and price.
+    `prices` must be aligned on the index of `quantities`.
+    """
+    quantities, prices = quantities.copy(), prices.copy()
+    for target, (source, ratio) in TICKER_ALIASES.items():
+        if source not in quantities.columns:
+            continue
+        old_units = quantities[source].fillna(0.0) / ratio
+        new_units = quantities[target].fillna(0.0) if target in quantities.columns \
+            else pd.Series(0.0, index=quantities.index)
+        old_price = prices[source] * ratio if source in prices.columns else pd.Series(np.nan, index=prices.index)
+        new_price = prices[target] if target in prices.columns else pd.Series(np.nan, index=prices.index)
+        price = new_price.fillna(old_price)
+
+        held_old = old_units.index[old_units.abs() > 1e-12]
+        if len(held_old):
+            last_old = held_old.max()
+            later_new = new_units.index[(new_units.abs() > 1e-12) & (new_units.index > last_old)]
+            if len(later_new):
+                transit = (quantities.index > last_old) & (quantities.index < later_new.min())
+                old_units[transit] = old_units[last_old]
+                price[transit] = price.ffill()[transit]
+
+        quantities[target] = new_units + old_units
+        prices[target] = price
+        quantities = quantities.drop(columns=source)
+        prices = prices.drop(columns=source, errors='ignore')
+    return quantities, prices
+
+
+def _fold_aliases(frame: pd.DataFrame) -> pd.DataFrame:
+    """Columns of rebranded tickers added to their new ticker (amounts in USDT)"""
+    renamed = frame.rename(columns={source: target for target, (source, _) in TICKER_ALIASES.items()})
+    return renamed.T.groupby(level=0).sum().T
+
+
 def _asof_days(per_day: pd.DataFrame, index) -> pd.DataFrame:
     """Running total of `per_day` (trade days x assets) as of each date of `index`"""
     running = per_day.groupby(level=0).sum().sort_index().cumsum()
@@ -192,11 +235,12 @@ def pnl_history(quantities: pd.DataFrame, book_cost: pd.DataFrame, prices: pd.Da
     daily_cost = book_cost.copy()
     daily_cost.index = trade_days(daily_cost.index)
     daily_cost = daily_cost.groupby(level=0).last().sort_index()
+    quantities, prices = merge_aliases(quantities, prices.reindex(index=quantities.index))
     cols = [c for c in quantities.columns if c not in EXCLUDED_FROM_PNL]
 
     cost_history = daily_cost.reindex(daily_cost.index.union(quantities.index)).sort_index().ffill()
     cost_history = cost_history.reindex(index=quantities.index, columns=cols)
-    prices = prices.reindex(index=quantities.index, columns=cols)
+    prices = prices.reindex(columns=cols)
 
     history = (quantities[cols] * (prices - cost_history)).sort_index()
 
@@ -208,14 +252,16 @@ def pnl_history(quantities: pd.DataFrame, book_cost: pd.DataFrame, prices: pd.Da
             per_day = pd.concat([pd.DataFrame({'Asset': crypto + 'USDT', 'P&L': s.values}, index=trade_days(s.index))
                                  for crypto, s in per_trade.items()])
             per_day = per_day.rename_axis('Day').pivot_table(index='Day', columns='Asset', values='P&L', aggfunc='sum')
-            realized = _asof_days(per_day.fillna(0.0), history.index)
+            realized = _asof_days(_fold_aliases(per_day.fillna(0.0)), history.index)
 
-        fees = trade_fees(trades, book_cost, prices, cols)
+        # a rebranded coin is held under its new ticker
+        held = cols + [source for target, (source, _) in TICKER_ALIASES.items() if target in cols]
+        fees = trade_fees(trades, book_cost, prices, held)
         base = np.where(trades['Market'].str.endswith('USDT'), trades['Market'].str[:-4],
                         trades['Market'].str[:-3]) + 'USDT'
         fees = pd.DataFrame({'Fee': fees.values, 'Asset': base, 'Day': trade_days(trades['Date(UTC)'])}) \
             .pivot_table(index='Day', columns='Asset', values='Fee', aggfunc='sum').fillna(0.0)
-        fees = _asof_days(fees, history.index)
+        fees = _asof_days(_fold_aliases(fees), history.index)
 
         history = history.add(realized, fill_value=0.0).sub(fees, fill_value=0.0)
         # unrealized stays NaN where it can't be computed (no price / no cost) -> 0 in the total

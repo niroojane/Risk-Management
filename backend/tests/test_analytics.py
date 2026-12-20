@@ -230,6 +230,24 @@ class TestPnLHistory:
         # lifetime P&L: value now - cash put in (200 for the BTC)
         assert history["Total"].iloc[-1] == pytest.approx(value.iloc[-1] - 200.0)
 
+    def test_a_rebrand_is_a_swap_without_pnl(self):
+        # 100 OM bought at 1.0, swapped 1:4 for MANTRA, one day in transit (no units, no price)
+        trades = account.trades_in_usdt(pd.DataFrame({
+            "Date(UTC)": ["2024-03-01 12:00"], "Market": ["OMUSDT"], "Type": ["BUY"],
+            "Price": [1.0], "Amount": [100.0], "Pair Price": [1.0],
+        }))
+        days = pd.date_range("2024-03-01", "2024-03-05")
+        quantities = pd.DataFrame({"OMUSDT": [100.0, 100.0, 0.0, 0.0, 0.0],
+                                   "MANTRAUSDT": [0.0, 0.0, 0.0, 400.0, 400.0]}, index=days)
+        prices = pd.DataFrame({"OMUSDT": [1.0, 0.8, np.nan, np.nan, np.nan],
+                               "MANTRAUSDT": [np.nan, np.nan, np.nan, 0.2, 0.25]}, index=days)
+        book_cost, _ = account.book_cost_and_pnl(trades)
+        history, daily = account.pnl_history(quantities, book_cost, prices, trades)
+
+        assert "OMUSDT" not in history.columns
+        # market moves only: -20 (OM 1.0 -> 0.8), 0 in transit, 0 at the swap (0.8 / 4 = 0.2), +20
+        np.testing.assert_allclose(daily.iloc[1:], [-20.0, 0.0, 0.0, 20.0], atol=1e-9)
+
 
 class TestSerialization:
     def test_json_values(self):
