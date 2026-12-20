@@ -1,4 +1,6 @@
 // Showing backend frames: tables and charts
+export { AssetLabel } from './AssetLabel';
+export type { AssetLabelProps } from './AssetLabel';
 export { DataTable } from './DataTable';
 export type { CellFormat, DataTableProps } from './DataTable';
 export { EChart } from './EChart';

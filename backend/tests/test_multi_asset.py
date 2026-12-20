@@ -180,6 +180,11 @@ class TestUniverse:
         assert forced.json()["data"]["asset_class"] == "Credit"
         assert client.post("/api/v1/universe/check", json={"ticker": "NOPE"}).status_code == 400
 
+    def test_names(self, client):
+        response = client.post("/api/v1/universe/names", json={"tickers": ["XLK", "GOLD.PA"]})
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["names"] == {"XLK": "XLK fund", "GOLD.PA": "GOLD.PA fund"}
+
 
 class TestYahooPrices:
     def _prices(self, client):

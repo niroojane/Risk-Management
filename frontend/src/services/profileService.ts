@@ -38,6 +38,16 @@ export const profileService = {
     return response.data;
   },
 
+  /** Full name of each ticker (Yahoo long name / Binance asset name), null when unknown */
+  names: async (tickers: string[]): Promise<Record<string, string | null>> => {
+    const response = await apiClient.post(
+      '/api/v1/universe/names',
+      { tickers },
+      { timeout: YAHOO_TIMEOUT }
+    );
+    return response.data.data.names;
+  },
+
   check: async (ticker: string, assetClass?: string): Promise<ViewResponse<TickerCheck>> => {
     const response = await apiClient.post(
       '/api/v1/universe/check',

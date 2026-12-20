@@ -1,4 +1,6 @@
 import { cn } from '@/utils/cn';
+import { useAssetNames } from '@/hooks/useAssetNames';
+import { AssetLabel } from './AssetLabel';
 import type { Cell, Frame } from '@/types/workspace';
 
 export type CellFormat = 'number' | 'percent' | 'currency';
@@ -34,6 +36,7 @@ export const DataTable = ({
   indexLabel = '',
   className,
 }: DataTableProps) => {
+  const names = useAssetNames(frame ? [...frame.index, ...frame.columns] : []);
   if (!frame || frame.index.length === 0) return null;
   const formatOf = typeof format === 'function' ? format : () => format;
 
@@ -48,8 +51,11 @@ export const DataTable = ({
                 {indexLabel}
               </th>
               {frame.columns.map((column) => (
-                <th key={column} className="whitespace-nowrap px-3 py-2 text-right font-semibold">
-                  {column}
+                <th
+                  key={column}
+                  className="whitespace-nowrap px-3 py-2 text-right align-bottom font-semibold"
+                >
+                  <AssetLabel text={column} name={names[column]} alignRight />
                 </th>
               ))}
             </tr>
@@ -61,7 +67,7 @@ export const DataTable = ({
                 className={cn('hover:bg-accent/50', row === 'Total' && 'font-semibold')}
               >
                 <td className="sticky left-0 whitespace-nowrap bg-card px-3 py-1.5 font-medium">
-                  {row}
+                  <AssetLabel text={row} name={names[row]} />
                 </td>
                 {frame.data[i].map((value, j) => {
                   const negative = typeof value === 'number' && value < 0;

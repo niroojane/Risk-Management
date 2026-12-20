@@ -1,5 +1,7 @@
 import { X } from 'lucide-react';
 import { cn } from '@/utils/cn';
+import { AssetLabel } from '@/components/data';
+import { useAssetNames } from '@/hooks/useAssetNames';
 import type { AllocationRow } from '@/store/workspaceStore';
 
 interface AllocationGridProps {
@@ -10,6 +12,7 @@ interface AllocationGridProps {
 
 /** Editable allocations x assets grid (the notebook's DataGrid); flags rows not summing to 100% */
 export const AllocationGrid = ({ rows, symbols, onChange }: AllocationGridProps) => {
+  const names = useAssetNames(symbols);
   const setWeight = (r: number, symbol: string, value: number) =>
     onChange(
       rows.map((row, i) =>
@@ -31,8 +34,8 @@ export const AllocationGrid = ({ rows, symbols, onChange }: AllocationGridProps)
           <tr>
             <th className="sticky left-0 z-20 bg-muted px-2 py-2 text-left">Allocation</th>
             {symbols.map((s) => (
-              <th key={s} className="px-2 py-2 text-right font-semibold">
-                {s}
+              <th key={s} className="px-2 py-2 text-right align-bottom font-semibold">
+                <AssetLabel text={s} name={names[s]} alignRight />
               </th>
             ))}
             <th className="px-2 py-2 text-right font-semibold">Sum</th>

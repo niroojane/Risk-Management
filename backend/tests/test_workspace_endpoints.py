@@ -4,7 +4,13 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.dependencies import get_account_service, get_required_account_service, get_required_price_service
+from app.core.dependencies import (
+    get_account_service,
+    get_market_data_service,
+    get_required_account_service,
+    get_required_price_service,
+)
+from app.schemas.universe import MarketCapItem
 from app.main import app
 from app.services.account import AccountHistory, AccountService
 from src import Account as account_analytics
@@ -360,6 +366,17 @@ class TestAccount:
         assert response.status_code == 200, response.text
         table = frame(response.json()["data"]["positioning"])
         assert table.loc["BTCUSDT", "Weights Model"] == pytest.approx(0.75)
+
+    def test_names(self, client):
+        class FakeMarketData:
+            async def get_market_cap(self, quote="USDT", use_cache=True):
+                return [MarketCapItem(symbol="BTCUSDT", long_name="Bitcoin", base_asset="BTC", quote_asset="USDT",
+                                      price=1.0, supply=1.0, market_cap=1.0)]
+
+        app.dependency_overrides[get_market_data_service] = FakeMarketData
+        response = client.post("/api/v1/universe/names", json={"tickers": ["BTCUSDT", "USDTUSDT", "Total"]})
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["names"] == {"BTCUSDT": "Bitcoin", "USDTUSDT": "Tether", "Total": None}
 
     @pytest.mark.parametrize("method, url, body", [
         ("get", "/api/v1/account/holdings", None),

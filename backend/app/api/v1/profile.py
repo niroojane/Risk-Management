@@ -1,11 +1,12 @@
 """Profile and Yahoo universe routes: /profile, /universe/..."""
+import asyncio
 from datetime import datetime, timezone
 
 import pandas as pd
 from fastapi import APIRouter, Query
 
 from app.common import to_payload
-from app.core.dependencies import YahooMarketDataDep
+from app.core.dependencies import MarketDataServiceDep, YahooMarketDataDep
 from app.core.exceptions import DataValidationError
 from app.core.market import MULTI_ASSET, get_currency_settings, get_profile
 from app.schemas.profile import (
@@ -17,9 +18,13 @@ from app.schemas.profile import (
     TickersRequest,
 )
 from app.schemas.workspace import ViewResponse
+from src import Binance_API as binance_api
 from src.Yahoo_API import QUOTE_TYPE_CLASS
 
 router = APIRouter(tags=["Profile"])
+
+# Quote assets: not in Binance's USDT market list
+STABLECOIN_NAMES = {'USDTUSDT': 'Tether', 'USDCUSDT': 'USD Coin', 'FDUSDUSDT': 'First Digital USD'}
 
 
 def _profile_model() -> ProfileModel:
@@ -92,6 +97,28 @@ async def details(request: TickersRequest, market: YahooMarketDataDep) -> ViewRe
     _require_multi_asset()
     table = await market.details(request.tickers, request.refresh)
     return _view({'details': table}, f"Details of {len(request.tickers)} ticker(s)")
+
+
+@router.post("/universe/names", response_model=ViewResponse)
+async def names(request: TickersRequest, market: YahooMarketDataDep,
+                binance: MarketDataServiceDep) -> ViewResponse:
+    """Full name of each ticker, null when unknown: Yahoo's long name (multi-asset) or
+    Binance's asset name (crypto, 'BTCUSDT' -> 'Bitcoin')"""
+    tickers = request.tickers
+    if get_profile().name == MULTI_ASSET:
+        table = await market.details(tickers, request.refresh)
+        found = table['Name'] if 'Name' in table.columns else pd.Series(dtype=object)
+    else:
+        items = await binance.get_market_cap(use_cache=not request.refresh) if binance is not None else None
+        if items is not None:
+            found = pd.Series({item.symbol: item.long_name for item in items})
+        else:  # no Binance key: the market cap list is public
+            table = await asyncio.to_thread(binance_api.get_market_cap)
+            found = table.set_index('Ticker')['Long name']
+        found = pd.concat([found, pd.Series(STABLECOIN_NAMES)])
+        found = found[~found.index.duplicated()]
+    result = {t: (str(found[t]) if t in found.index and pd.notna(found[t]) else None) for t in tickers}
+    return _view({'names': result}, f"Names of {sum(v is not None for v in result.values())} ticker(s)")
 
 
 @router.post("/universe/check", response_model=ViewResponse)

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ColorType, LineSeries, createChart } from 'lightweight-charts';
 import type { IChartApi, ISeriesApi, MouseEventParams, Time } from 'lightweight-charts';
 import { cn } from '@/utils/cn';
+import { useAssetNames } from '@/hooks/useAssetNames';
 import type { Frame } from '@/types/workspace';
 import { useChartTheme } from '@/hooks/useTheme';
 import { formatValue, seriesColor } from './theme';
@@ -41,6 +42,7 @@ export const TimeSeriesChart = ({
   const [hover, setHover] = useState<Map<string, number> | null>(null);
 
   const columns = frame.columns;
+  const names = useAssetNames(columns);
   const lastValues = useMemo(() => {
     const values = new Map<string, number>();
     columns.forEach((column, j) => {
@@ -174,7 +176,7 @@ export const TimeSeriesChart = ({
                 'flex select-none items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent',
                 !on && 'opacity-40'
               )}
-              title={`${on ? 'Hide' : 'Show'} (double-click: show all / hide all)`}
+              title={`${names[column] ? `${names[column]}\n` : ''}${on ? 'Hide' : 'Show'} (double-click: show all / hide all)`}
             >
               <span
                 className="inline-block size-2.5 rounded-sm"
