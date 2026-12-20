@@ -1914,10 +1914,10 @@ with main_tabs[4]:
             historical_PCA.iloc[0]=0
             
             comparison=portfolio.returns.copy()
+            distances=np.sqrt(((comparison.sub(historical_PCA['PCA'],axis=0))**2).mean()).dropna().sort_values()
             comparison['PCA']=historical_PCA
-            distances=np.sqrt(np.sum(comparison.apply(lambda y:(y-historical_PCA['PCA'])**2),axis=0)).sort_values()
             
-            pca_similarity=comparison[distances.index[:num_closest_to_pca]]
+            pca_similarity=comparison[['PCA']+list(distances.index[:num_closest_to_pca])].copy()
             pca_similarity.iloc[0]=0
             pca_similarity=(1+pca_similarity).cumprod()*100
 

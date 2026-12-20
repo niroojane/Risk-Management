@@ -539,10 +539,11 @@ def pca_view(returns: pd.DataFrame, num_components: int = 5, component: str = 'P
     eigen_returns = pd.Series(returns.fillna(0).to_numpy() @ weights.to_numpy(), index=returns.index, name='PCA')
     eigen_returns.iloc[0] = 0
 
-    comparison = returns.copy()
-    comparison['PCA'] = eigen_returns
-    distances = np.sqrt(((comparison.sub(eigen_returns, axis=0)) ** 2).sum(axis=0)).sort_values()
-    similarity = comparison[distances.index[:num_closest]].copy()
+    # Root mean squared gap to the eigen index, over each asset's own dates (a sum
+    # would favour assets with a short history). The index itself is not ranked.
+    distances = np.sqrt(((returns.sub(eigen_returns, axis=0)) ** 2).mean(axis=0)).dropna().sort_values()
+    closest = list(distances.index[:max(0, num_closest)])
+    similarity = pd.concat([eigen_returns, returns[closest]], axis=1)
     similarity.iloc[0] = 0
 
     return {

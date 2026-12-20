@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { Frame } from '@/types/workspace';
+import { useAssetNames } from '@/hooks/useAssetNames';
 import { useChartTheme } from '@/hooks/useTheme';
 import { EChart } from './EChart';
 import { TimeSeriesChart } from './TimeSeriesChart';
@@ -69,6 +70,7 @@ const BarFrameChart = ({
   // option would undo the series the user toggled in the legend
   const visibleKey = visible?.join('\u0000');
   const theme = useChartTheme();
+  const names = useAssetNames([...frame.index, ...frame.columns]);
   const option = useMemo<EChartsCoreOption>(() => {
     const shown = visibleKey?.split('\u0000');
     const long = frame.index.length > 60;
@@ -78,7 +80,20 @@ const BarFrameChart = ({
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
-        valueFormatter: (v: number) => (typeof v === 'number' ? formatValue(v, format) : '—'),
+        // the full name of a ticker next to it, for the bar group and for each series
+        formatter: (
+          params: { axisValue: string; marker: string; seriesName: string; value: unknown }[]
+        ) => {
+          const label = params[0]?.axisValue ?? '';
+          const withName = (t: string) =>
+            names[t] ? `${t} <span style="opacity:.7">${names[t]}</span>` : t;
+          const lines = params.map(
+            (p) =>
+              `${p.marker}${withName(p.seriesName)}: ` +
+              (typeof p.value === 'number' ? formatValue(p.value, format) : '—')
+          );
+          return [`<b>${withName(label)}</b>`, ...lines].join('<br/>');
+        },
       },
       legend: {
         type: 'scroll',
@@ -108,7 +123,7 @@ const BarFrameChart = ({
         data: frame.data.map((row) => row[j]),
       })),
     };
-  }, [frame, visibleKey, format, barmode, theme]);
+  }, [frame, visibleKey, format, barmode, theme, names]);
 
   return <EChart option={option} title={title} height={height} />;
 };

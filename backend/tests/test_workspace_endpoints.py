@@ -301,7 +301,10 @@ class TestMarketRiskViews:
         data = response.json()["data"]
         assert data["component"] == "PC2"
         assert frame(data["variance_explained"]).iloc[:, 0].sum() == pytest.approx(1.0)
-        assert frame(data["similarity"]).shape[1] == 2
+        similarity = frame(data["similarity"])
+        # The eigen index plus the 2 closest assets (the index is not one of them)
+        assert list(similarity.columns)[0] == "PCA"
+        assert similarity.shape[1] == 3
 
     def test_correlation(self, client):
         response = client.post("/api/v1/market-risk/correlation-analysis", json={
