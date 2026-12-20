@@ -6,7 +6,7 @@ import { useAllocationMap, useView } from '@/hooks/useWorkspace';
 import { useSeriesPair } from '@/hooks/useSeriesPair';
 import { workspaceService } from '@/services/workspaceService';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import type { Frame, RebalancingFrequency, Weights } from '@/types/workspace';
+import type { Frame, RebalancingFrequency } from '@/types/workspace';
 import { cn } from '@/utils/cn';
 import { frameValue } from '@/utils/frame';
 import { RequireAllocations } from '../shared/Guards';
@@ -79,15 +79,6 @@ const RiskContributionPage = () => {
   const view = useView('risk-contribution', params, workspaceService.riskContribution);
   const data = view.data;
 
-  const fundWeights = useMemo(() => allocations[pair.fund] ?? {}, [allocations, pair.fund]);
-  const activeWeights = useMemo(() => {
-    const bench = allocations[pair.benchmark] ?? {};
-    const assets = new Set([...Object.keys(fundWeights), ...Object.keys(bench)]);
-    return Object.fromEntries(
-      [...assets].map((a) => [a, (fundWeights[a] ?? 0) - (bench[a] ?? 0)])
-    ) as Weights;
-  }, [allocations, pair.benchmark, fundWeights]);
-
   return (
     <Panel>
       <Toolbar>
@@ -122,7 +113,7 @@ const RiskContributionPage = () => {
                   id="risk-contribution-volatility"
                   title="Volatility contribution: idiosyncratic and correlation"
                   frame={data.contribution}
-                  weights={fundWeights}
+                  weightColumn="Weight"
                   weightName="Weight"
                   totalName="Volatility contribution"
                   height={CHART_HEIGHT}
@@ -153,7 +144,7 @@ const RiskContributionPage = () => {
                   id="risk-contribution-tracking-error"
                   title="Tracking error contribution"
                   frame={data.excess}
-                  weights={activeWeights}
+                  weightColumn="Active Weight"
                   weightName="Active weight"
                   totalName="Tracking error contribution"
                   height={CHART_HEIGHT}

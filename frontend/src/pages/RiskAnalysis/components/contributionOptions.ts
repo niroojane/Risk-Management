@@ -118,22 +118,77 @@ export const barOption = (
  * third a dot at their total, an optional fourth a diamond (the weight, to compare with
  * the normalized risk)
  */
+/** Red of the weight dots */
+const WEIGHT_COLOR = '#dc2626';
+
+/** Lowest and highest point of a value axis, zero included */
+const extent = (values: number[]): [number, number] => [
+  Math.min(0, ...values),
+  Math.max(0, ...values),
+];
+
+/**
+ * Ranges of two value axes with their zero at the same height: each axis keeps its own
+ * scale, and the one with the smaller share below zero is extended down to the other's.
+ */
+const alignedZero = (a: [number, number], b: [number, number]) => {
+  const below = ([lo, hi]: [number, number]) => (hi - lo > 0 ? -lo / (hi - lo) : 0);
+  const share = Math.min(Math.max(below(a), below(b)), 0.95);
+  const fit = ([lo, hi]: [number, number]) => {
+    const height = Math.max(hi, (-lo * (1 - share)) / (share || 1), 1e-9) / (1 - share);
+    return { min: -share * height, max: (1 - share) * height };
+  };
+  return [fit(a), fit(b)];
+};
+
+/**
+ * Stacked bars of the two risk parts, a dot at their total and a red dot at the weight. With
+ * `weightAxis`, the weight has its own axis on the right (actual figures are in risk points,
+ * not on the scale of the weights), with zero at the same height as the left axis.
+ */
 export const decompositionOption = (
   rows: BarRow[],
   seriesNames: string[],
   theme: ChartTheme,
-  names: Record<string, string | null>
+  names: Record<string, string | null>,
+  weightAxis = false
 ): EChartsCoreOption => {
   const [first, second, total, weight] = seriesNames;
-  const markers = (k: number, symbol: string, color: string, name: string) => ({
+  const markers = (k: number, color: string, name: string, yAxisIndex = 0) => ({
     name,
     type: 'scatter',
-    symbol,
-    symbolSize: symbol === 'diamond' ? 11 : 9,
+    symbol: 'circle',
+    symbolSize: 9,
     z: 5,
+    yAxisIndex,
     itemStyle: { color, borderColor: theme.dark ? '#0a0a0a' : '#ffffff', borderWidth: 1 },
     data: rows.map((r) => [r.label, r.values[k]]),
   });
+  const valueAxis = {
+    type: 'value',
+    axisLabel: { color: theme.muted, formatter: (v: number) => formatValue(v, 'percent') },
+    splitLine: { lineStyle: { color: theme.grid } },
+  };
+  const separate = weightAxis && Boolean(weight);
+  let yAxis: object | object[] = valueAxis;
+  if (separate) {
+    const risk = rows.flatMap((r) => {
+      const [a, b, t] = r.values.map((v) => v ?? 0);
+      return [Math.min(a, 0) + Math.min(b, 0), Math.max(a, 0) + Math.max(b, 0), t];
+    });
+    const [left, right] = alignedZero(extent(risk), extent(rows.map((r) => r.values[3] ?? 0)));
+    yAxis = [
+      { ...valueAxis, ...left },
+      {
+        ...valueAxis,
+        ...right,
+        name: weight,
+        nameTextStyle: { color: WEIGHT_COLOR },
+        axisLabel: { ...valueAxis.axisLabel, color: WEIGHT_COLOR },
+        splitLine: { show: false },
+      },
+    ];
+  }
   return {
     tooltip: {
       trigger: 'axis',
@@ -156,18 +211,20 @@ export const decompositionOption = (
       },
     },
     legend: { bottom: 0, textStyle: { color: theme.text } },
-    grid: { left: 8, right: 16, top: 16, bottom: 40, containLabel: true },
+    grid: {
+      left: 8,
+      right: separate ? 8 : 16,
+      top: separate ? 28 : 16,
+      bottom: 40,
+      containLabel: true,
+    },
     xAxis: {
       type: 'category',
       data: rows.map((r) => r.label),
       axisLabel: { color: theme.text, interval: 0, rotate: rows.length > 8 ? 40 : 0 },
       axisTick: { show: false },
     },
-    yAxis: {
-      type: 'value',
-      axisLabel: { color: theme.muted, formatter: (v: number) => formatValue(v, 'percent') },
-      splitLine: { lineStyle: { color: theme.grid } },
-    },
+    yAxis,
     series: [
       {
         name: first,
@@ -183,10 +240,19 @@ export const decompositionOption = (
         color: PALETTE[6],
         data: rows.map((r) => r.values[1]),
       },
-      markers(2, 'circle', theme.text, total),
-      ...(weight ? [markers(3, 'diamond', PALETTE[1], weight)] : []),
+      markers(2, theme.text, total),
+      ...(weight ? [markers(3, WEIGHT_COLOR, weight, separate ? 1 : 0)] : []),
     ],
   };
+};
+
+/**
+ * Axis range fitted to the points, with a margin of a tenth of their spread on each side
+ * (ECharts' own range starts at zero or rounds out far beyond the points)
+ */
+const fitted = ({ min, max }: { min: number; max: number }) => {
+  const pad = (max - min) * 0.1 || Math.abs(max) * 0.1 || 0.01;
+  return { min: min - pad, max: max + pad };
 };
 
 /** Ex-ante volatility (x) vs tracking error (y) of every allocation, beta in the tooltip */
@@ -216,7 +282,8 @@ export const exAnteScatterOption = (
       nameLocation: 'middle',
       nameGap: 26,
       nameTextStyle: { color: theme.muted },
-      scale: true,
+      min: (v: { min: number; max: number }) => fitted(v).min,
+      max: (v: { min: number; max: number }) => fitted(v).max,
       axisLabel: { color: theme.muted, formatter: (v: number) => formatValue(v, 'percent') },
       splitLine: { lineStyle: { color: theme.grid } },
     },
@@ -227,6 +294,8 @@ export const exAnteScatterOption = (
       nameRotate: 90,
       nameGap: 50,
       nameTextStyle: { color: theme.muted },
+      min: (v: { min: number; max: number }) => fitted(v).min,
+      max: (v: { min: number; max: number }) => fitted(v).max,
       axisLabel: { color: theme.muted, formatter: (v: number) => formatValue(v, 'percent') },
       splitLine: { lineStyle: { color: theme.grid } },
     },

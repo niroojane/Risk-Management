@@ -344,13 +344,15 @@ def risk_contribution_view(prices: pd.DataFrame, allocations: pd.DataFrame, fund
     beta = compute_per_asset_betas(returns, bench_returns)
 
     fund_pnl = simulated_pnl(fund_weights)
-    contribution = pd.concat([fund_pnl, portfolio.var_contrib(fund_weights)[0] * 100], axis=1)
+    contribution = pd.concat([(fund_weights * 100).rename('Weight'), fund_pnl,
+                              portfolio.var_contrib(fund_weights)[0] * 100], axis=1)
     contribution.loc['Total'] = contribution.sum(axis=0)
 
     active = fund_weights - bench_weights
     # Excess P&L: each portfolio simulated on its own (the active weights add up to 0, so
     # rebalancing them would reinvest a ~0 value and wipe the P&L out after the first date)
     excess = pd.concat([
+        (active * 100).rename('Active Weight'),
         fund_pnl - simulated_pnl(bench_weights),
         portfolio.var_contrib(active)[0] * 100,
         (beta * fund_weights).to_frame(name='Beta Contribution'),

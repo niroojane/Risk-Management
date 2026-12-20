@@ -3,7 +3,7 @@ import { EChart, formatValue } from '@/components/data';
 import type { ValueFormat } from '@/components/data';
 import { useAssetNames } from '@/hooks/useAssetNames';
 import { useChartTheme } from '@/hooks/useTheme';
-import type { Frame, Weights } from '@/types/workspace';
+import type { Frame } from '@/types/workspace';
 import { frameValue } from '@/utils/frame';
 import { Segmented } from '@/components/ui';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -107,7 +107,8 @@ interface RiskDecompositionChartProps {
   title: string;
   /** Contribution table: 'Vol Contribution' = 'Idiosyncratic Risk' + 'Correlation', in % points */
   frame: Frame;
-  weights: Weights;
+  /** Column of the weights in % ('Weight', 'Active Weight') */
+  weightColumn: string;
   weightName: string;
   totalName: string;
   height?: number;
@@ -122,7 +123,7 @@ export const RiskDecompositionChart = ({
   id,
   title,
   frame,
-  weights,
+  weightColumn,
   weightName,
   totalName,
   height = 380,
@@ -142,9 +143,9 @@ export const RiskDecompositionChart = ({
       part('Idiosyncratic', 'Idiosyncratic Risk'),
       part('Correlation', 'Correlation'),
       part(totalName, 'Vol Contribution'),
-      ...(scale === 'normalized' ? [{ name: weightName, weights }] : []),
+      { name: weightName, column: weightColumn, scale: 100 },
     ];
-  }, [scale, weights, weightName, totalName]);
+  }, [scale, weightColumn, weightName, totalName]);
   const rows = useMemo(() => barRows(frame, series), [frame, series]);
   const option = useMemo(
     () =>
@@ -152,18 +153,19 @@ export const RiskDecompositionChart = ({
         rows,
         series.map((s) => s.name),
         theme,
-        names
+        names,
+        scale === 'actual'
       ),
-    [rows, series, theme, names]
+    [rows, series, theme, names, scale]
   );
 
   const total = frameValue(frame, 'Total', 'Vol Contribution');
   const subtitle =
     scale === 'normalized'
-      ? `Shares of the total, next to the ${weightName.toLowerCase()}`
+      ? `Shares of the total; red dot: ${weightName.toLowerCase()}`
       : typeof total === 'number'
-        ? `${totalName}s add up to ${formatValue(total / 100, 'percent')}`
-        : undefined;
+        ? `${totalName}s add up to ${formatValue(total / 100, 'percent')}; red dot: ${weightName.toLowerCase()} (right axis)`
+        : `Red dot: ${weightName.toLowerCase()} (right axis)`;
 
   return (
     <EChart

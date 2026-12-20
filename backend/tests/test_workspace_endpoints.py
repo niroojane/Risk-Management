@@ -213,6 +213,19 @@ class TestRiskViews:
         ex_ante = frame(data["ex_ante"])
         assert ex_ante.loc["Equal Weighted", "Tracking Error Ex Ante"] == pytest.approx(0.0)
 
+    def test_contribution_tables_carry_the_weights(self, client):
+        response = client.post("/api/v1/risk/contribution", json={
+            "symbols": SYMBOLS, "start_date": "2023-07-01T00:00:00", "end_date": "2024-12-31T00:00:00",
+            "allocations": ALLOCATIONS, "fund": "Optimal Portfolio", "benchmark": "Equal Weighted",
+        })
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        contribution, excess = frame(data["contribution"]), frame(data["excess"])
+        assert contribution.loc["BTCUSDT", "Weight"] == pytest.approx(40)
+        assert contribution.loc["Total", "Weight"] == pytest.approx(100)
+        assert excess.loc["BTCUSDT", "Active Weight"] == pytest.approx(15)
+        assert excess.loc["Total", "Active Weight"] == pytest.approx(0, abs=1e-9)
+
     def test_excess_pnl_is_fund_minus_benchmark(self, client):
         def tables(fund):
             response = client.post("/api/v1/risk/contribution", json={
