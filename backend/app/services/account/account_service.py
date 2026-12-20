@@ -103,9 +103,9 @@ class AccountService(PortfolioAccount):
 
     async def pnl_history(self, history: AccountHistory, prices: pd.DataFrame,
                           use_cache: bool = True) -> Tuple[pd.DataFrame, pd.Series, List[str]]:
-        book_cost, _, _ = await self.get_book_cost(use_cache)
+        book_cost, _, trades = await self.get_book_cost(use_cache)
         pnl_history, daily = await asyncio.to_thread(
-            account_analytics.pnl_history, history.quantities, book_cost, prices
+            account_analytics.pnl_history, history.quantities, book_cost, prices, trades
         )
         return pnl_history, daily, []
 
@@ -166,7 +166,9 @@ class AccountService(PortfolioAccount):
                 logger.warning(f"Account snapshots unavailable: {exc}")
 
             positions = account_analytics.merge_history(saved_positions, recent_positions, with_total=True)
-            quantities = account_analytics.merge_history(saved_quantities, recent_quantities, prefer_recent=False)
+            # the snapshots win on overlapping days, as for the positions: Binance can serve an
+            # incomplete snapshot of the latest day, and a later read corrects the saved row
+            quantities = account_analytics.merge_history(saved_quantities, recent_quantities)
             if positions.empty:
                 raise DataValidationError("No position history available")
             return AccountHistory(positions=positions, quantities=quantities.fillna(0.0))

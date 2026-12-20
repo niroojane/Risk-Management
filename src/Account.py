@@ -17,6 +17,20 @@ TOTAL = 'Total'
 # Rebrands with a share conversion: the new ticker's book cost derives from the old one
 TICKER_ALIASES = {'MANTRAUSDT': ('OMUSDT', 1 / 4)}
 EXCLUDED_FROM_PNL = ('USDCUSDT',)
+STABLECOINS = ('USDT', 'USDC', 'FDUSD')
+# Clock of the trade history's 'Date(UTC)' column. Despite its name it holds Paris time:
+# trades at 00:xx in summer show in the previous UTC day's account snapshot (23:59:59 UTC).
+# Set to 'UTC' if the history is ever exported in UTC.
+TRADES_TIMEZONE = 'Europe/Paris'
+
+
+def trade_days(timestamps) -> pd.DatetimeIndex:
+    """UTC day of each trade timestamp, the day of the account snapshot that includes it"""
+    ts = pd.DatetimeIndex(pd.to_datetime(timestamps))
+    if TRADES_TIMEZONE and TRADES_TIMEZONE != 'UTC':
+        ts = (ts.tz_localize(TRADES_TIMEZONE, ambiguous=np.ones(len(ts), dtype=bool), nonexistent='shift_forward')
+              .tz_convert('UTC').tz_localize(None))
+    return ts.normalize()
 
 
 def holdings_table(balances: pd.DataFrame, prices: pd.Series) -> pd.DataFrame:
@@ -127,9 +141,57 @@ def snapshot_positions(snapshots: list, prices: pd.DataFrame):
     return positions.groupby(level=0).sum(), quantities
 
 
-def pnl_history(quantities: pd.DataFrame, book_cost: pd.DataFrame, prices: pd.DataFrame):
-    """(unrealized P&L per asset + 'Total' each day, daily change of the total)"""
-    daily_cost = book_cost.resample('D').last().dropna(how='all').sort_index()
+def _asof_days(per_day: pd.DataFrame, index) -> pd.DataFrame:
+    """Running total of `per_day` (trade days x assets) as of each date of `index`"""
+    running = per_day.groupby(level=0).sum().sort_index().cumsum()
+    return running.reindex(running.index.union(index)).ffill().reindex(index).fillna(0.0)
+
+
+def trade_fees(trades: pd.DataFrame, book_cost: pd.DataFrame, prices: pd.DataFrame, held) -> pd.Series:
+    """Cost in USDT of each trade's fee, indexed like `trades`.
+
+    A fee paid in a held coin removes units from the holdings, which already takes
+    their unrealized P&L out of the history: what is left to charge is their book
+    cost. A fee paid in any other coin (EUR from a card, ...) costs its market value.
+    """
+    fees = pd.Series(0.0, index=trades.index)
+    if 'Fee' not in trades.columns or 'Fee Coin' not in trades.columns:
+        return fees
+    costs = {c: book_cost[c].sort_index() for c in book_cost.columns}
+    for i, row in trades.iterrows():
+        amount, coin = float(row['Fee'] or 0), str(row['Fee Coin'])
+        if not amount or coin == 'nan':
+            continue
+        ticker, market, ts = coin + 'USDT', row['Market'], pd.Timestamp(row['Date(UTC)'])
+        if coin in STABLECOINS:
+            unit = 1.0
+        elif ticker in held and ticker in costs:
+            unit = costs[ticker].asof(ts)          # cost after the trade (a fee taken from the coin bought)
+        elif market.startswith(coin):
+            unit = float(row['Price in USDT'])
+        elif market.endswith(coin):
+            unit = float(row['Pair Price'])
+        elif ticker in prices.columns:
+            unit = prices[ticker].asof(trade_days([ts])[0])
+        else:
+            unit = np.nan
+        fees[i] = amount * (0.0 if pd.isna(unit) else unit)
+    return fees
+
+
+def pnl_history(quantities: pd.DataFrame, book_cost: pd.DataFrame, prices: pd.DataFrame,
+                trades: Optional[pd.DataFrame] = None):
+    """(P&L per asset + 'Total' each day, daily change of the total)
+
+    Unrealized P&L of the units held each day (snapshot quantities x (close - average
+    cost)). With `trades`, plus the realized P&L of the sells and minus the trading
+    fees, both cumulated from the first trade: the change of the total is then the
+    change of the portfolio value less deposits and withdrawals.
+    Trades are placed on the UTC day of the snapshot that includes them (`trade_days`).
+    """
+    daily_cost = book_cost.copy()
+    daily_cost.index = trade_days(daily_cost.index)
+    daily_cost = daily_cost.groupby(level=0).last().sort_index()
     cols = [c for c in quantities.columns if c not in EXCLUDED_FROM_PNL]
 
     cost_history = daily_cost.reindex(daily_cost.index.union(quantities.index)).sort_index().ffill()
@@ -137,6 +199,28 @@ def pnl_history(quantities: pd.DataFrame, book_cost: pd.DataFrame, prices: pd.Da
     prices = prices.reindex(index=quantities.index, columns=cols)
 
     history = (quantities[cols] * (prices - cost_history)).sort_index()
+
+    if trades is not None and not trades.empty:
+        trades = trades.reset_index() if 'Date(UTC)' not in trades.columns else trades
+        _, per_trade = get_pnl(book_cost, trades)
+        realized = pd.DataFrame(index=history.index)
+        if per_trade:
+            per_day = pd.concat([pd.DataFrame({'Asset': crypto + 'USDT', 'P&L': s.values}, index=trade_days(s.index))
+                                 for crypto, s in per_trade.items()])
+            per_day = per_day.rename_axis('Day').pivot_table(index='Day', columns='Asset', values='P&L', aggfunc='sum')
+            realized = _asof_days(per_day.fillna(0.0), history.index)
+
+        fees = trade_fees(trades, book_cost, prices, cols)
+        base = np.where(trades['Market'].str.endswith('USDT'), trades['Market'].str[:-4],
+                        trades['Market'].str[:-3]) + 'USDT'
+        fees = pd.DataFrame({'Fee': fees.values, 'Asset': base, 'Day': trade_days(trades['Date(UTC)'])}) \
+            .pivot_table(index='Day', columns='Asset', values='Fee', aggfunc='sum').fillna(0.0)
+        fees = _asof_days(fees, history.index)
+
+        history = history.add(realized, fill_value=0.0).sub(fees, fill_value=0.0)
+        # unrealized stays NaN where it can't be computed (no price / no cost) -> 0 in the total
+        history = history.loc[:, (history.fillna(0) != 0).any() | history.columns.isin(cols)]
+
     history[TOTAL] = history.sum(axis=1)
     daily = history[TOTAL] - history[TOTAL].shift(1)
     return history, daily

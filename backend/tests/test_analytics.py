@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from app.common import frame_to_dict, series_to_dict, to_json_value
+from src import Account as account
 from src import PnL_Computation as pnl
 from src.RiskMetrics import (
     RiskAnalysis,
@@ -176,6 +177,58 @@ class TestPnL:
         assert book_cost["BTCUSDT"].iloc[-1] == pytest.approx(150.0)
         realized, _ = pnl.get_pnl(book_cost, trades)
         assert realized.loc["BTCUSDT", "Realized PnL"] == pytest.approx(150.0)
+
+    def test_realized_pnl_of_a_full_close_uses_the_cost_before_the_sell(self):
+        trades = pd.DataFrame({
+            "Date(UTC)": pd.to_datetime(["2024-01-01", "2024-01-02"]),
+            "Market": ["XLMUSDT", "XLMUSDT"],
+            "Type": ["BUY", "SELL"],
+            "Amount": [10.0, 10.0],
+            "Price in USDT": [2.0, 1.5],
+            "Total in USDT": [20.0, 15.0],
+            "Pair Price": [1.0, 1.0],
+        })
+        book_cost = pnl.get_book_cost(trades)
+        assert book_cost["XLMUSDT"].iloc[-1] == 0  # position closed
+        realized, _ = pnl.get_pnl(book_cost, trades)
+        assert realized.loc["XLMUSDT", "Realized PnL"] == pytest.approx(-5.0)
+
+
+class TestPnLHistory:
+    """The P&L history moves with the portfolio value, apart from deposits / withdrawals"""
+
+    @staticmethod
+    def _trades():
+        # Paris time: 2024-07-02 01:30 is 2024-07-01 23:30 UTC, in the 2024-07-01 snapshot
+        return account.trades_in_usdt(pd.DataFrame({
+            "Date(UTC)": ["2024-06-30 12:00", "2024-07-02 01:30"],
+            "Market": ["BTCUSDT", "BTCUSDT"],
+            "Type": ["BUY", "SELL"],
+            "Price": [100.0, 130.0],
+            "Amount": [2.0, 1.0],
+            "Pair Price": [1.0, 1.0],
+            "Fee": [0.01, 0.5],
+            "Fee Coin": ["BTC", "USDT"],
+        }))
+
+    def test_trade_days_are_utc_snapshot_days(self):
+        days = account.trade_days(["2024-07-02 01:30", "2024-01-02 01:30", "2024-07-02 03:00"])
+        assert list(days.strftime("%Y-%m-%d")) == ["2024-07-01", "2024-01-02", "2024-07-02"]
+
+    def test_change_of_the_total_matches_the_change_of_value(self):
+        trades = self._trades()
+        days = pd.date_range("2024-06-30", "2024-07-03")
+        # 2 BTC bought (0.01 paid as fee), 1 sold on 07-01 (UTC); the proceeds stay in USDT
+        quantities = pd.DataFrame({"BTCUSDT": [1.99, 0.99, 0.99, 0.99],
+                                   "USDTUSDT": [0.0, 129.5, 129.5, 129.5]}, index=days)
+        prices = pd.DataFrame({"BTCUSDT": [100.0, 130.0, 120.0, 140.0], "USDTUSDT": 1.0}, index=days)
+        book_cost, _ = account.book_cost_and_pnl(trades)
+        history, daily = account.pnl_history(quantities, book_cost, prices, trades)
+
+        value = (quantities * prices).sum(axis=1)
+        np.testing.assert_allclose(daily.iloc[1:], value.diff().iloc[1:], atol=1e-9)
+        # lifetime P&L: value now - cash put in (200 for the BTC)
+        assert history["Total"].iloc[-1] == pytest.approx(value.iloc[-1] - 200.0)
 
 
 class TestSerialization:

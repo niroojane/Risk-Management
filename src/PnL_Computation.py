@@ -110,7 +110,10 @@ def get_book_cost(trades):
 
 
 def get_pnl(book_cost, trades):
-    """Realized PnL per asset: (sell price - book cost) x quantity sold.
+    """Realized PnL per asset: (sell price - book cost before the sell) x quantity sold.
+
+    `book_cost` holds the cost price *after* each event; a sell that closes the
+    position resets it to 0, so the cost before the sell is the previous row.
 
     Returns (realized PnL table, {asset: PnL per trade date}).
     """
@@ -124,8 +127,8 @@ def get_pnl(book_cost, trades):
         temp = trades[trades['Market'].str[:len(crypto)] == crypto].copy()
         temp['Flows'] = np.where(temp['Type'] == 'SELL', -temp['Amount'], temp['Amount'])
         temp = temp.set_index('Date(UTC)').sort_index()
-        temp['Cost'] = book_cost[crypto + 'USDT']
-        temp['Cost'] = temp['Cost'].ffill()
+        cost_before = book_cost[crypto + 'USDT'].sort_index().shift(1).fillna(0)
+        temp['Cost'] = cost_before.reindex(temp.index)
         temp[crypto] = np.where(temp['Type'] == 'SELL', (temp['Cost'] - temp['Price in USDT']) * temp['Flows'], 0)
 
         profit_and_loss[crypto] = temp[crypto]
