@@ -88,6 +88,8 @@ interface WorkspaceState {
 
   /** Fund / benchmark picked in each view's dropdowns, kept like the notebook's widgets */
   selections: Record<string, SeriesSelection>;
+  /** Display choices kept per key: table / chart of a section, normalized / actual values, ... */
+  displayModes: Record<string, string>;
 
   setNCrypto: (n: number) => void;
   setStartDate: (date: string) => void;
@@ -110,7 +112,10 @@ interface WorkspaceState {
   setPnlFrequency: (frequency: RebalancingFrequency) => void;
   setHistoricalEnabled: (enabled: boolean) => void;
   setSelection: (key: string, patch: SeriesSelection) => void;
+  setDisplayMode: (key: string, mode: string) => void;
 }
+
+export type DisplayMode = 'table' | 'chart';
 
 export interface SeriesSelection {
   fund?: string;
@@ -147,6 +152,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       pnlFrequency: 'Monthly',
       historicalEnabled: false,
       selections: {},
+      displayModes: {},
 
       setNCrypto: (nCrypto) => set({ nCrypto }),
       setStartDate: (startDate) => set({ startDate }),
@@ -189,6 +195,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         set((state) => ({
           selections: { ...state.selections, [key]: { ...state.selections[key], ...patch } },
         })),
+      setDisplayMode: (key, mode) =>
+        set((state) => ({ displayModes: { ...state.displayModes, [key]: mode } })),
     }),
     {
       name: 'risk-management-workspace',

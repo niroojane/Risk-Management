@@ -8,6 +8,19 @@ import { useChartTheme } from '@/hooks/useTheme';
 import { formatValue, seriesColor } from './theme';
 import type { ValueFormat } from './theme';
 
+/** How close (in pixels) the mouse must be to a line to show its card */
+const HOVER_DISTANCE_PX = 14;
+
+interface LineTip {
+  column: string;
+  value: number;
+  time: string;
+  /** Mouse position in the chart, and the chart's width (to keep the card inside) */
+  x: number;
+  y: number;
+  width: number;
+}
+
 export interface TimeSeriesChartProps {
   frame: Frame;
   title: string;
@@ -40,6 +53,8 @@ export const TimeSeriesChart = ({
   // Read by the chart-building effect so a rebuild keeps the series the user toggled
   const shownRef = useRef(shown);
   const [hover, setHover] = useState<Map<string, number> | null>(null);
+  // The line under the mouse: shown in a card next to the cursor
+  const [tip, setTip] = useState<LineTip | null>(null);
 
   const columns = frame.columns;
   const names = useAssetNames(columns);
@@ -107,16 +122,40 @@ export const TimeSeriesChart = ({
     observer.observe(container);
 
     const onMove = (param: MouseEventParams) => {
-      if (!param.time) {
+      if (!param.time || !param.point) {
         setHover(null);
+        setTip(null);
         return;
       }
       const values = new Map<string, number>();
+      // nearest visible line to the mouse, in pixels on the vertical axis
+      let nearest: { column: string; value: number; distance: number } | null = null;
       map.forEach((series, column) => {
         const point = param.seriesData.get(series);
-        if (point && 'value' in point) values.set(column, point.value);
+        if (!point || !('value' in point)) return;
+        values.set(column, point.value);
+        if (!shownRef.current.has(column)) return;
+        const y = series.priceToCoordinate(point.value);
+        if (y === null) return;
+        const distance = Math.abs(y - param.point!.y);
+        if (distance <= HOVER_DISTANCE_PX && (!nearest || distance < nearest.distance)) {
+          nearest = { column, value: point.value, distance };
+        }
       });
       setHover(values);
+      const hit = nearest as { column: string; value: number } | null;
+      setTip(
+        hit
+          ? {
+              column: hit.column,
+              value: hit.value,
+              time: String(param.time),
+              x: param.point.x,
+              y: param.point.y,
+              width: container.clientWidth,
+            }
+          : null
+      );
     };
     chart.subscribeCrosshairMove(onMove);
 
@@ -162,7 +201,36 @@ export const TimeSeriesChart = ({
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-      <div ref={containerRef} style={{ height }} />
+      <div className="relative">
+        <div ref={containerRef} style={{ height }} onMouseLeave={() => setTip(null)} />
+        {tip && (
+          <div
+            className="pointer-events-none absolute z-10 max-w-64 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
+            style={{
+              top: tip.y + 14,
+              // on the cursor's left near the right edge, so the card stays inside the chart
+              ...(tip.x > tip.width - 220
+                ? { right: tip.width - tip.x + 14 }
+                : { left: tip.x + 14 }),
+            }}
+          >
+            <div className="flex items-center gap-1.5 font-semibold">
+              <span
+                className="inline-block size-2.5 shrink-0 rounded-sm"
+                style={{ background: seriesColor(columns.indexOf(tip.column)) }}
+              />
+              <span className="truncate">{tip.column}</span>
+            </div>
+            {names[tip.column] && (
+              <div className="truncate text-muted-foreground">{names[tip.column]}</div>
+            )}
+            <div className="mt-0.5 flex justify-between gap-3 tabular-nums">
+              <span className="text-muted-foreground">{tip.time}</span>
+              <span className="font-medium">{formatValue(tip.value, format)}</span>
+            </div>
+          </div>
+        )}
+      </div>
       <div className="flex max-h-28 flex-wrap gap-x-3 gap-y-1 overflow-y-auto text-xs">
         {columns.map((column, j) => {
           const on = shown.has(column);

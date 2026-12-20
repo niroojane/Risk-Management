@@ -213,6 +213,23 @@ class TestRiskViews:
         ex_ante = frame(data["ex_ante"])
         assert ex_ante.loc["Equal Weighted", "Tracking Error Ex Ante"] == pytest.approx(0.0)
 
+    def test_excess_pnl_is_fund_minus_benchmark(self, client):
+        def tables(fund):
+            response = client.post("/api/v1/risk/contribution", json={
+                "symbols": SYMBOLS, "start_date": "2023-07-01T00:00:00", "end_date": "2024-12-31T00:00:00",
+                "allocations": ALLOCATIONS, "fund": fund, "benchmark": "Equal Weighted",
+            })
+            assert response.status_code == 200, response.text
+            return frame(response.json()["data"]["contribution"]), frame(response.json()["data"]["excess"])
+
+        fund, excess = tables("Optimal Portfolio")
+        bench, _ = tables("Equal Weighted")
+        for column in ["Profit and Loss (Buy and Hold)", "Profit and Loss (Rebalanced)"]:
+            expected = fund[column] - bench[column].reindex(fund.index)
+            np.testing.assert_allclose(excess[column].reindex(fund.index), expected, atol=1e-9)
+        # the rebalanced excess used to be ~0: the active weights add up to 0
+        assert abs(excess.loc["Total", "Profit and Loss (Rebalanced)"]) > 1e-6
+
     def test_trajectory(self, client):
         response = client.post("/api/v1/risk/trajectory", json={
             **WINDOW, "include_historical": True, "window": 120,

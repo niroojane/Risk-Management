@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { ChartHeader } from './ChartHeader';
 import * as echarts from 'echarts/core';
 import type { EChartsCoreOption } from 'echarts/core';
 import { BarChart, HeatmapChart, ScatterChart } from 'echarts/charts';
@@ -10,6 +12,7 @@ import {
   TooltipComponent,
   VisualMapComponent,
 } from 'echarts/components';
+import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useChartTheme } from '@/hooks/useTheme';
 
@@ -24,6 +27,7 @@ echarts.use([
   TitleComponent,
   TooltipComponent,
   VisualMapComponent,
+  LabelLayout,
   CanvasRenderer,
 ]);
 
@@ -33,11 +37,15 @@ export interface EChartProps {
   option: EChartsCoreOption;
   /** Shown above the chart, like the Lightweight Charts titles */
   title?: string;
+  /** One line under the title (a total, a legend note); charts in a row keep aligned plots */
+  subtitle?: string;
+  /** Controls shown at the right of the title (a switch) */
+  actions?: ReactNode;
   height?: number;
 }
 
 /** Thin wrapper around an ECharts instance: replaces the option on change, resizes with its box */
-export const EChart = ({ option, title, height = 400 }: EChartProps) => {
+export const EChart = ({ option, title, subtitle, actions, height = 400 }: EChartProps) => {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const theme = useChartTheme();
@@ -88,7 +96,7 @@ export const EChart = ({ option, title, height = 400 }: EChartProps) => {
 
   return (
     <div className="space-y-2">
-      {title && <h3 className="text-sm font-semibold text-foreground">{title}</h3>}
+      {title && <ChartHeader title={title} subtitle={subtitle} actions={actions} />}
       <div ref={ref} style={{ width: '100%', height }} />
     </div>
   );
