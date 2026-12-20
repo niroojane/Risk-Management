@@ -151,6 +151,10 @@ export const TimeSeriesChart = ({
       return next;
     });
 
+  // Double-click: show every series, or hide them all when all are shown.
+  // Its two clicks toggle the same series twice, so they cancel each other out.
+  const toggleAll = () => setShown(shown.size < columns.length ? new Set(columns) : new Set());
+
   const values = hover ?? lastValues;
 
   return (
@@ -165,11 +169,12 @@ export const TimeSeriesChart = ({
             <button
               key={column}
               onClick={() => toggle(column)}
+              onDoubleClick={toggleAll}
               className={cn(
-                'flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent',
+                'flex select-none items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent',
                 !on && 'opacity-40'
               )}
-              title={on ? 'Hide' : 'Show'}
+              title={`${on ? 'Hide' : 'Show'} (double-click: show all / hide all)`}
             >
               <span
                 className="inline-block size-2.5 rounded-sm"

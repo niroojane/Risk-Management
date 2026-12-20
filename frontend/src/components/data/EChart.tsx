@@ -27,6 +27,8 @@ echarts.use([
   CanvasRenderer,
 ]);
 
+const DOUBLE_CLICK_MS = 400;
+
 export interface EChartProps {
   option: EChartsCoreOption;
   /** Shown above the chart, like the Lightweight Charts titles */
@@ -48,6 +50,24 @@ export const EChart = ({ option, title, height = 400 }: EChartProps) => {
     chartRef.current = chart;
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(element);
+
+    // Double-click on a legend item: show every series, or hide them all when all are shown.
+    // ECharts has no legend double-click: two toggles of the same item in a short time make
+    // one, and cancel each other out.
+    let last = { name: '', time: 0 };
+    chart.on('legendselectchanged', (event: unknown) => {
+      const { name, selected } = event as { name: string; selected: Record<string, boolean> };
+      const now = Date.now();
+      if (name !== last.name || now - last.time > DOUBLE_CLICK_MS) {
+        last = { name, time: now };
+        return;
+      }
+      last = { name: '', time: 0 };
+      const names = Object.keys(selected);
+      const show = !names.every((n) => selected[n]);
+      chart.setOption({ legend: { selected: Object.fromEntries(names.map((n) => [n, show])) } });
+    });
+
     return () => {
       observer.disconnect();
       chart.dispose();
