@@ -33,6 +33,7 @@ except ImportError:
     HTML = None
 
 from io import BytesIO
+from html import escape as _escape
 import requests
 from requests.exceptions import RequestException
 import base64
@@ -40,7 +41,64 @@ import base64
 from .RiskMetrics import *
 from .Rebalancing import *
 
+
+# =============================================================================
+# Asset names: under the tickers in the tables, and in the chart tooltips
+# (the web app's AssetLabel / useAssetNames)
+# =============================================================================
+ASSET_NAMES = {}
+
+
+def set_asset_names(names):
+    """Adds the full name of some tickers ({'BTCUSDT': 'Bitcoin', 'CSPX.L': 'iShares Core
+    S&P 500 UCITS ETF'}, a dict or a Series) to the names already known. Empty names and
+    names equal to their ticker are skipped."""
+    for ticker, name in dict(names).items():
+        if isinstance(ticker, str) and isinstance(name, str) and name.strip() and name.strip() != ticker:
+            ASSET_NAMES[ticker] = name.strip()
+
+
+def asset_name(label):
+    """Full name of a ticker, None when unknown"""
+    return ASSET_NAMES.get(label) if isinstance(label, str) else None
+
+
+def _with_asset_names(df):
+    """(df with each known ticker label replaced by a placeholder, {placeholder: html of the
+    ticker with its name under it}). The placeholders are swapped for the html after
+    to_html, so everything else in the table stays escaped."""
+    labels = {}
+
+    def relabel(index):
+        if isinstance(index, pd.MultiIndex) or not any(asset_name(l) for l in index):
+            return index
+        new = []
+        for label in index:
+            name = asset_name(label)
+            if not name:
+                new.append(label)
+                continue
+            key = f'__asset_label_{len(labels)}__'
+            labels[key] = (
+                f'{_escape(label)}<div title="{_escape(name)}" style="font-size:10px;font-weight:normal;'
+                f'color:#9ca3af;max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
+                f'{_escape(name)}</div>')
+            new.append(key)
+        return pd.Index(new, name=index.name)
+
+    if not ASSET_NAMES:
+        return df, labels
+    df = df.copy()
+    df.index = relabel(df.index)
+    df.columns = relabel(df.columns)
+    return df, labels
+
+
 def display_scrollable_df(df, max_height="50vh", max_width="90vw"):
+    df, labels = _with_asset_names(df)
+    table = df.to_html(classes='table', border=0, index=True)
+    for key, html in labels.items():
+        table = table.replace(key, html)
     style = f"""
     <div style="
         display: flex;
@@ -59,11 +117,305 @@ def display_scrollable_df(df, max_height="50vh", max_width="90vw"):
             font-family: 'Arial Narrow', Arial, sans-serif;
             box-sizing: border-box;
         ">
-            {df.to_html(classes='table', border=0, index=True)}
+            {table}
         </div>
     </div>
     """
     return HTML(style)
+
+
+# =============================================================================
+# Risk Contribution charts (Risk Analysis > Volatility Analysis > Risk Contribution),
+# as in the web app: risk decomposition bars, P&L / beta bars, ex-ante scatter
+# =============================================================================
+CHART_PALETTE = ['#2563eb', '#f97316', '#16a34a', '#dc2626', '#9333ea', '#0891b2',
+                 '#ca8a04', '#db2777', '#4b5563', '#65a30d', '#7c3aed', '#0d9488']
+WEIGHT_COLOR = '#dc2626'
+MUTED_COLOR = '#9ca3af'
+# Bars shown before the smallest rows are grouped as 'Others'
+TOP_ROWS = 15
+
+
+def contribution_rows(frame, series, group=True, top=TOP_ROWS):
+    """One row per row of `frame` ('Total' left out) and one column per series, largest
+    first. A series is a dict: 'name', 'column', and 'scale' (the column is divided by it)
+    or 'share_of' (divided by the 'Total' row of that column: the parts then add up to 1).
+    Rows that are 0 in every series are dropped. With `group`, the rows after the first
+    top - 1 are added up into one 'Others (n)' row."""
+    total = frame.loc['Total'] if 'Total' in frame.index else None
+    if isinstance(total, pd.DataFrame):
+        total = total.iloc[0]
+    body = frame.drop(index='Total', errors='ignore')
+    data = {}
+    for s in series:
+        column = s['column']
+        values = pd.to_numeric(body[column], errors='coerce') if column in body.columns \
+            else pd.Series(0.0, index=body.index)
+        divisor = s.get('scale', 1)
+        share_of = s.get('share_of')
+        if share_of and total is not None and share_of in frame.columns:
+            t = pd.to_numeric(total[share_of], errors='coerce')
+            if pd.notna(t) and t != 0:
+                divisor = t
+        data[s['name']] = values.fillna(0.0) / divisor
+    rows = pd.DataFrame(data, index=body.index)
+    rows = rows.loc[(rows != 0).any(axis=1)]
+    rows = rows.loc[rows.abs().max(axis=1).sort_values(ascending=False, kind='stable').index]
+    if group and len(rows) > top:
+        rest = rows.iloc[top - 1:]
+        rows = pd.concat([rows.iloc[:top - 1], rest.sum().to_frame(f'Others ({len(rest)})').T])
+    return rows
+
+
+def _hover(labels, rows, value_format, label_key):
+    """(customdata, hovertemplate) showing, for the row under the mouse, its label, its
+    full name when known and its value in every column of `rows` (the web app's tooltip)"""
+    names = [asset_name(l) for l in labels]
+    customdata = [[f'{_escape(n)}<br>' if n else ''] + [float(v) for v in values]
+                  for n, values in zip(names, rows.to_numpy())]
+    lines = '<br>'.join(f'{_escape(str(c))}: %{{customdata[{i + 1}]:{value_format}}}' for i, c in enumerate(rows.columns))
+    return customdata, f'<b>%{{{label_key}}}</b><br>%{{customdata[0]}}{lines}<extra></extra>'
+
+
+def _aligned_zero(a, b):
+    """Ranges of two value axes with zero at the same height: each keeps its own scale, the
+    one with the smaller share below zero is extended down to the other's"""
+    def below(lo, hi):
+        return -lo / (hi - lo) if hi - lo > 0 else 0
+
+    share = min(max(below(*a), below(*b)), 0.95)
+
+    def fit(lo, hi):
+        height = max(hi, (-lo * (1 - share)) / (share or 1), 1e-9) / (1 - share) * 1.08
+        return [-share * height, (1 - share) * height]
+
+    return fit(*a), fit(*b)
+
+
+def _panel(title, subtitle=None, legend=True):
+    """One chart of a section: traces ((trace, on the right axis), ...) and axis settings,
+    placed side by side with the others by section_figure"""
+    return {'title': title, 'subtitle': subtitle, 'legend': legend, 'traces': [],
+            'xaxis': {}, 'yaxis': {}, 'yaxis2': None, 'rotated': False,
+            # room the chart's left axis labels take, in pixels (between it and the previous chart)
+            'left_px': 50}
+
+
+def risk_decomposition_panel(frame, weight_column, weight_name, total_name, title, scale='Normalized'):
+    """Risk contribution of each asset, stacked in its idiosyncratic and correlation parts
+    ('Idiosyncratic Risk' + 'Correlation' = 'Vol Contribution', in % points), a dot at the
+    total and a red dot at the weight (`weight_column`, in %).
+    Normalized: shares of the portfolio's risk (adding up to 100%), on the weights' scale.
+    Actual: volatility (or tracking error) points, adding up to the portfolio's, with the
+    weight on its own axis on the right."""
+    normalized = str(scale).lower() == 'normalized'
+
+    def part(name, column):
+        return {'name': name, 'column': column, 'share_of': 'Vol Contribution'} if normalized \
+            else {'name': name, 'column': column, 'scale': 100}
+
+    series = [part('Idiosyncratic', 'Idiosyncratic Risk'), part('Correlation', 'Correlation'),
+              part(total_name, 'Vol Contribution'), {'name': weight_name, 'column': weight_column, 'scale': 100}]
+    rows = contribution_rows(frame, series)
+    labels = list(rows.index)
+    customdata, template = _hover(labels, rows, '.2%', 'x')
+    separate = not normalized
+
+    if normalized:
+        subtitle = f'Shares of the total; red dot: {weight_name.lower()}'
+    else:
+        total = _total(frame, 'Vol Contribution')
+        subtitle = (f'Total {total / 100:.2%}; ' if total is not None else '') \
+            + f'red dot: {weight_name.lower()} (right axis)'
+    panel = _panel(title, subtitle)
+
+    # stacked by hand (the figure groups its bars, for the P&L charts): the correlation part
+    # starts where the idiosyncratic one ends, on the same side of zero
+    idio, corr = rows['Idiosyncratic'], rows['Correlation']
+    corr_base = np.where(corr >= 0, idio.clip(lower=0), idio.clip(upper=0))
+    common = {'x': labels, 'customdata': customdata, 'hovertemplate': template}
+    panel['traces'] = [
+        (go.Bar(y=idio, name='Idiosyncratic', marker_color=CHART_PALETTE[5], offsetgroup='risk', **common), False),
+        (go.Bar(y=corr, base=corr_base, name='Correlation', marker_color=CHART_PALETTE[6], offsetgroup='risk',
+                **common), False),
+        (go.Scatter(y=rows[total_name], name=total_name, mode='markers',
+                    marker={'color': 'white', 'size': 9, 'line': {'color': 'black', 'width': 1}}, **common), False),
+        (go.Scatter(y=rows[weight_name], name=weight_name, mode='markers',
+                    marker={'color': WEIGHT_COLOR, 'size': 9, 'line': {'color': 'black', 'width': 1}}, **common),
+         separate),
+    ]
+    panel['rotated'] = len(labels) > 6
+    panel['xaxis'] = {'type': 'category', 'tickangle': -45 if panel['rotated'] else 0}
+    panel['yaxis'] = {'tickformat': '.1%'}
+    if separate and len(rows):
+        risk = pd.concat([idio.clip(upper=0) + corr.clip(upper=0), idio.clip(lower=0) + corr.clip(lower=0),
+                          rows[total_name]])
+        weights = rows[weight_name]
+        left, right = _aligned_zero((min(0, risk.min()), max(0, risk.max())),
+                                    (min(0, weights.min()), max(0, weights.max())))
+        panel['yaxis']['range'] = left
+        panel['yaxis2'] = {'tickformat': '.1%', 'range': right, 'showgrid': False, 'zeroline': False,
+                           'tickfont': {'color': WEIGHT_COLOR}}
+    return panel
+
+
+def frame_bars_panel(frame, series, title, subtitle=None, group=True, colors=None, value_format=',.2f'):
+    """Horizontal bars of some columns of a table (series: see contribution_rows), one
+    group of bars per row, largest row at the top; the smallest rows grouped as 'Others'"""
+    rows = contribution_rows(frame, series, group=group)
+    labels = list(rows.index)
+    customdata, template = _hover(labels, rows, value_format, 'y')
+    colors = colors or CHART_PALETTE
+    panel = _panel(title, subtitle, legend=len(series) > 1)
+    panel['traces'] = [
+        (go.Bar(y=labels, x=rows[s['name']], name=s['name'], orientation='h', offsetgroup=str(k),
+                marker_color=colors[k % len(colors)], customdata=customdata, hovertemplate=template), False)
+        for k, s in enumerate(series)]
+    panel['xaxis'] = {'tickformat': value_format}
+    panel['yaxis'] = {'type': 'category', 'autorange': 'reversed'}
+    panel['left_px'] = 7 * max((len(str(l)) for l in labels), default=4) + 15
+    return panel
+
+
+def ex_ante_scatter_panel(ex_ante, fund, benchmark):
+    """Every allocation by ex-ante volatility (x) and tracking error to the benchmark (y),
+    the fund in orange and the benchmark in grey, beta in the tooltip"""
+    colors = [CHART_PALETTE[1] if n == fund else MUTED_COLOR if n == benchmark else CHART_PALETTE[0]
+              for n in ex_ante.index]
+    beta = ex_ante['Beta Ex Ante'] if 'Beta Ex Ante' in ex_ante.columns else pd.Series(np.nan, index=ex_ante.index)
+    vol, te = ex_ante['Vol Ex Ante'].astype(float), ex_ante['Tracking Error Ex Ante'].astype(float)
+
+    def fitted(values, right=0.1):
+        """Range of the points with a tenth of their spread on each side (more on the right of
+        the volatility axis, for the names next to the points)"""
+        lo, hi = values.min(), values.max()
+        pad = (hi - lo) * 0.1 or abs(hi) * 0.1 or 0.01
+        return [lo - pad, hi + pad + (hi - lo) * right]
+
+    panel = _panel('Volatility vs tracking error', f'{fund} in orange, {benchmark} in grey', legend=False)
+    panel['traces'] = [(go.Scatter(
+        x=vol, y=te, mode='markers+text', text=list(ex_ante.index), textposition='middle right',
+        textfont={'size': 11, 'color': 'white'}, marker={'color': colors, 'size': 12}, customdata=beta,
+        cliponaxis=False,
+        hovertemplate='<b>%{text}</b><br>Volatility: %{x:.2%}<br>Tracking error: %{y:.2%}'
+                      '<br>Beta: %{customdata:.2f}<extra></extra>'), False)]
+    panel['xaxis'] = {'tickformat': '.1%', 'title': {'text': 'Volatility'}, 'range': fitted(vol, right=0.3)}
+    panel['yaxis'] = {'tickformat': '.1%', 'title': {'text': 'Tracking error'}, 'range': fitted(te)}
+    panel['left_px'] = 80
+    return panel
+
+
+def section_figure(panels, height=520, page_px=1000):
+    """The charts of one section side by side in one figure (the web app's grid of 2 or 3
+    charts), each with its title, subtitle and legend; the figure fills the page width.
+    The gap between charts leaves room, on a page of `page_px` pixels, for the right axis of
+    a chart and the left axis labels of the next one (plotly doesn't size it by itself)."""
+    from plotly.subplots import make_subplots
+    n = len(panels)
+    gap = max([(55 if before['yaxis2'] is not None else 15) + after['left_px']
+               for before, after in zip(panels, panels[1:])] or [0])
+    titles = [f"<b>{_escape(p['title'])}</b>"
+              + (f"<br><span style='font-size:11px;color:{MUTED_COLOR}'>{_escape(p['subtitle'])}</span>"
+                 if p['subtitle'] else '') for p in panels]
+    fig = make_subplots(rows=1, cols=n, subplot_titles=titles, horizontal_spacing=min(max(gap / page_px, 0.05), 0.2),
+                        specs=[[{'secondary_y': p['yaxis2'] is not None} for p in panels]])
+    rotated = any(p['rotated'] for p in panels)
+    for k, p in enumerate(panels, start=1):
+        legend = 'legend' if k == 1 else f'legend{k}'
+        secondary = p['yaxis2'] is not None
+        for trace, right in p['traces']:
+            trace.update(legend=legend, showlegend=p['legend'])
+            fig.add_trace(trace, row=1, col=k, secondary_y=right if secondary else None)
+        fig.update_xaxes(p['xaxis'], row=1, col=k)
+        fig.update_yaxes(p['yaxis'], row=1, col=k, secondary_y=False)
+        if secondary:
+            fig.update_yaxes(p['yaxis2'], row=1, col=k, secondary_y=True)
+        # its legend under the chart, below the slanted asset names when there are some
+        domain = fig.get_subplot(1, k).xaxis.domain
+        fig.update_layout({legend: {'orientation': 'h', 'x': domain[0], 'xanchor': 'left',
+                                    'y': -0.3 if p['rotated'] else -0.1, 'yanchor': 'top',
+                                    'bgcolor': 'rgba(0,0,0,0)'}})
+    fig.update_annotations(font_size=13, yshift=8)
+    fig.update_xaxes(gridcolor='#333', zerolinecolor='#555', automargin=True)
+    fig.update_yaxes(gridcolor='#333', zerolinecolor='#555', automargin=True)
+    # showlegend: with a chart without legend (one series), plotly would hide all the others
+    fig.update_layout(height=height, barmode='group', bargap=0.25, hovermode='closest', showlegend=True,
+                      plot_bgcolor='black', paper_bgcolor='black', font_color='white',
+                      margin={'l': 10, 'r': 10, 't': 80, 'b': 130 if rotated else 70})
+    return fig
+
+
+PNL_SERIES = [{'name': 'Buy and hold', 'column': 'Profit and Loss (Buy and Hold)'},
+              {'name': 'Rebalanced', 'column': 'Profit and Loss (Rebalanced)'}]
+
+
+def _pnl_line(frame):
+    """'Total: buy and hold x · rebalanced y' from the 'Total' row"""
+    try:
+        held, rebalanced = (frame.loc['Total', s['column']] for s in PNL_SERIES)
+        return f'Total: buy and hold {held:,.2f} · rebalanced {rebalanced:,.2f}'
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _total(frame, column):
+    try:
+        value = frame.loc['Total', column]
+        return float(value) if pd.notna(value) else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def display_risk_contribution(contribution, excess, benchmark, mode='Chart', scale='Normalized'):
+    """Sections 'Performance and Risk Contribution' and 'Excess P&L and TE Contribution',
+    as charts or tables. `contribution`: Weight, P&L (buy and hold, rebalanced), Vol
+    Contribution, Idiosyncratic Risk, Correlation, with a 'Total' row; `excess`: Active
+    Weight, excess P&L, the tracking-error parts and Beta Contribution."""
+    from IPython.display import Markdown, display
+    charts = str(mode).lower() == 'chart'
+
+    vol = _total(contribution, 'Vol Contribution')
+    display(Markdown('### Performance and Risk Contribution'
+                     + (f'\nEx-ante volatility: {vol / 100:.2%}' if vol is not None else '')))
+    if charts:
+        section_figure([
+            risk_decomposition_panel(contribution, 'Weight', 'Weight', 'Volatility contribution',
+                                     'Volatility contribution: idiosyncratic and correlation', scale),
+            frame_bars_panel(contribution, PNL_SERIES, 'P&L by asset', _pnl_line(contribution)),
+        ]).show()
+    else:
+        display(display_scrollable_df(contribution))
+
+    te = _total(excess, 'Vol Contribution')
+    display(Markdown('### Excess P&L and TE Contribution'
+                     + (f'\nEx-ante tracking error to {benchmark}: {te / 100:.2%}' if te is not None else '')))
+    if charts:
+        beta = _total(excess, 'Beta Contribution')
+        section_figure([
+            risk_decomposition_panel(excess, 'Active Weight', 'Active weight', 'Tracking error contribution',
+                                     'Tracking error contribution', scale),
+            frame_bars_panel(excess, PNL_SERIES, f'Excess P&L vs {benchmark}', _pnl_line(excess)),
+            frame_bars_panel(excess, [{'name': 'Beta contribution', 'column': 'Beta Contribution'}],
+                             'Beta contribution', f'Total: {beta:,.2f}' if beta is not None else None,
+                             colors=[CHART_PALETTE[4]]),
+        ]).show()
+    else:
+        display(display_scrollable_df(excess))
+
+
+def display_ex_ante(ex_ante, fund, benchmark, mode='Chart'):
+    """Section 'Ex Ante Metrics': volatility vs tracking error of every allocation, and
+    their beta to the benchmark, as charts or a table"""
+    from IPython.display import Markdown, display
+    display(Markdown('### Ex Ante Metrics'))
+    if str(mode).lower() == 'chart':
+        section_figure([
+            ex_ante_scatter_panel(ex_ante, fund, benchmark),
+            frame_bars_panel(ex_ante, [{'name': 'Beta', 'column': 'Beta Ex Ante'}], 'Beta by allocation',
+                             f'Ex-ante beta to {benchmark}', group=False, colors=[CHART_PALETTE[4]]),
+        ]).show()
+    else:
+        display(display_scrollable_df(ex_ante))
 
 
 def get_expected_metrics(returns,dataframe):

@@ -28,7 +28,7 @@ Shared by the notebooks, Streamlit and the web app backend. Submodules load on f
 - **RiskMetrics.py**: Core quantitative finance engine:
   - `Portfolio` class: portfolio construction and optimization
   - `RiskAnalysis` class (extends Portfolio): VaR simulations, PCA, variance decomposition, copula models
-- **Metrics.py**: Performance / risk tables, calendar metrics, efficient frontier
+- **Metrics.py**: Performance / risk tables, calendar metrics, efficient frontier; the notebooks' Risk Contribution charts (`display_risk_contribution`, `display_ex_ante`) and the asset names shown under the tickers in `display_scrollable_df` (`set_asset_names`)
 - **Rebalancing.py**: Buy-and-hold, periodic and dynamic rebalancing, book cost
 - **PnL_Computation.py**: P&L, book costs, realized / unrealized P&L from Binance trade history
 - **PositionHandler.py**: Positions / Quantities Excel files of the multi-asset portfolio
