@@ -42,13 +42,27 @@ export interface EChartProps {
   /** Controls shown at the right of the title (a switch) */
   actions?: ReactNode;
   height?: number;
+  /** Click on a data item (a bar, a heatmap cell...): ECharts' event parameters */
+  onClick?: (params: echarts.ECElementEvent) => void;
 }
 
 /** Thin wrapper around an ECharts instance: replaces the option on change, resizes with its box */
-export const EChart = ({ option, title, subtitle, actions, height = 400 }: EChartProps) => {
+export const EChart = ({
+  option,
+  title,
+  subtitle,
+  actions,
+  height = 400,
+  onClick,
+}: EChartProps) => {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const theme = useChartTheme();
+  // Read by the click handler, so a new callback doesn't make a new chart instance
+  const onClickRef = useRef(onClick);
+  useEffect(() => {
+    onClickRef.current = onClick;
+  }, [onClick]);
 
   // ECharts takes its theme at init: a light / dark switch makes a new instance
   useEffect(() => {
@@ -58,6 +72,8 @@ export const EChart = ({ option, title, subtitle, actions, height = 400 }: EChar
     chartRef.current = chart;
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(element);
+
+    chart.on('click', (event) => onClickRef.current?.(event as echarts.ECElementEvent));
 
     // Double-click on a legend item: show every series, or hide them all when all are shown.
     // ECharts has no legend double-click: two toggles of the same item in a short time make

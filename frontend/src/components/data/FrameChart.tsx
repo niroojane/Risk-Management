@@ -132,26 +132,81 @@ export interface HeatmapChartProps {
   frame: Frame | null | undefined;
   title: string;
   height?: number;
+  /** Click on a cell: its row and column labels */
+  onCellClick?: (row: string, column: string) => void;
+  /** Row and column outlined (with the symmetric cell), e.g. the selected pair */
+  selected?: [string, string];
 }
 
+type HeatCell = {
+  value: [number, number, number | null];
+  itemStyle?: object;
+  label?: { color: string };
+};
+
+/** Colours of the heatmap, light to dark; a value in the darker part is written in white */
+const HEAT_COLORS = ['#f7fbff', '#6baed6', '#08306b'];
+const DARK_FROM = 0.55;
+
+/** Font size and decimals of the values written in the cells, smaller as the matrix grows */
+const cellText = (size: number) => {
+  if (size <= 10) return { fontSize: 12, decimals: 2 };
+  if (size <= 16) return { fontSize: 11, decimals: 2 };
+  if (size <= 24) return { fontSize: 9, decimals: 2 };
+  if (size <= 32) return { fontSize: 8, decimals: 2 };
+  return { fontSize: 7, decimals: 1 };
+};
+
+/** Height (px) that leaves each row of the matrix room for its value */
+const heatmapHeight = (rows: number, minimum: number) => Math.max(minimum, rows * 24 + 110);
+
 /** Annotated heatmap (correlation matrices) */
-export const HeatmapChart = ({ frame, title, height = 450 }: HeatmapChartProps) => {
+export const HeatmapChart = ({
+  frame,
+  title,
+  height = 450,
+  onCellClick,
+  selected,
+}: HeatmapChartProps) => {
   const theme = useChartTheme();
+  const names = useAssetNames(frame ? [...frame.index, ...frame.columns] : []);
+  const [selectedRow, selectedColumn] = selected ?? [];
   const option = useMemo<EChartsCoreOption | null>(() => {
     if (!frame) return null;
-    const cells: [number, number, number | null][] = [];
-    const numbers: number[] = [];
+    const isSelected = (row: string, column: string) =>
+      (row === selectedRow && column === selectedColumn) ||
+      (row === selectedColumn && column === selectedRow);
+    const numbers = frame.data.flat().filter((v): v is number => typeof v === 'number');
+    const min = Math.min(...numbers);
+    const max = Math.max(...numbers);
+    const { fontSize, decimals } = cellText(Math.max(frame.index.length, frame.columns.length));
+    const cells: HeatCell[] = [];
     frame.data.forEach((row, y) =>
       row.forEach((value, x) => {
         const v = typeof value === 'number' ? value : null;
-        cells.push([x, y, v]);
-        if (v !== null) numbers.push(v);
+        const dark = v !== null && max > min && (v - min) / (max - min) >= DARK_FROM;
+        cells.push({
+          value: [x, y, v],
+          label: { color: dark ? '#ffffff' : '#0f172a' },
+          ...(isSelected(frame.index[y], frame.columns[x])
+            ? { itemStyle: { borderColor: '#f97316', borderWidth: 3 } }
+            : {}),
+        });
       })
     );
     return {
+      // the pair under the mouse: each ticker with its full name, then the correlation
       tooltip: {
-        formatter: (p: { value: [number, number, number] }) =>
-          `${frame.index[p.value[1]]} / ${frame.columns[p.value[0]]}: ${p.value[2]?.toFixed(2)}`,
+        formatter: (p: { value: [number, number, number | null] }) => {
+          const asset = (t: string) =>
+            names[t] ? `<b>${t}</b> <span style="opacity:.7">${names[t]}</span>` : `<b>${t}</b>`;
+          const value = p.value[2];
+          return [
+            asset(frame.index[p.value[1]]),
+            asset(frame.columns[p.value[0]]),
+            `Correlation: ${typeof value === 'number' ? value.toFixed(2) : '—'}`,
+          ].join('<br/>');
+        },
       },
       grid: { left: 90, right: 16, top: 8, bottom: 70 },
       xAxis: {
@@ -170,24 +225,42 @@ export const HeatmapChart = ({ frame, title, height = 450 }: HeatmapChartProps) 
       // colour only: every cell is labelled with its value
       visualMap: {
         show: false,
-        min: Math.min(...numbers),
-        max: Math.max(...numbers),
-        inRange: { color: ['#f7fbff', '#6baed6', '#08306b'] },
+        min,
+        max,
+        inRange: { color: HEAT_COLORS },
       },
       series: [
         {
           type: 'heatmap',
           data: cells,
           label: {
-            show: frame.columns.length <= 15,
-            formatter: (p: { value: [number, number, number] }) => p.value[2]?.toFixed(2) ?? '',
+            show: true,
+            fontSize,
+            formatter: (p: { value: [number, number, number | null] }) =>
+              p.value[2]?.toFixed(decimals) ?? '',
           },
           itemStyle: { borderColor: 'transparent', borderWidth: 2 },
+          cursor: onCellClick ? 'pointer' : 'default',
         },
       ],
     };
-  }, [frame, theme]);
+  }, [frame, theme, names, selectedRow, selectedColumn, onCellClick]);
 
-  if (!option) return null;
-  return <EChart option={option} title={title} height={height} />;
+  if (!option || !frame) return null;
+  const handleClick = onCellClick
+    ? (event: { componentSubType?: string; value?: unknown }) => {
+        if (event.componentSubType !== 'heatmap' || !Array.isArray(event.value)) return;
+        const [x, y] = event.value as [number, number];
+        onCellClick(frame.index[y], frame.columns[x]);
+      }
+    : undefined;
+  return (
+    <EChart
+      option={option}
+      title={title}
+      subtitle={onCellClick ? 'Click a cell to select the pair' : undefined}
+      height={heatmapHeight(frame.index.length, height)}
+      onClick={handleClick}
+    />
+  );
 };

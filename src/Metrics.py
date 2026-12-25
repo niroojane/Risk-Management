@@ -94,6 +94,22 @@ def _with_asset_names(df):
     return df, labels
 
 
+def pair_hover(fig):
+    """Tooltip of a correlation matrix drawn with px.imshow: the pair under the mouse, each
+    ticker with its full name when known, then the correlation"""
+    heatmap = fig.data[0]
+    rows, columns = list(heatmap.y), list(heatmap.x)
+
+    def asset(label):
+        name = asset_name(label)
+        return f'<b>{_escape(str(label))}</b>' + (f' {_escape(name)}' if name else '')
+
+    pairs = [[f'{asset(r)}<br>{asset(c)}' for c in columns] for r in rows]
+    fig.update_traces(customdata=pairs, hovertemplate='%{customdata}<br>Correlation: %{z:.2f}<extra></extra>',
+                      selector={'type': 'heatmap'})
+    return fig
+
+
 def display_scrollable_df(df, max_height="50vh", max_width="90vw"):
     df, labels = _with_asset_names(df)
     table = df.to_html(classes='table', border=0, index=True)

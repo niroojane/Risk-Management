@@ -24,6 +24,8 @@ const CorrelationPage = () => {
   const [asset1, setAsset1] = useState(symbols[0]);
   const [asset2, setAsset2] = useState(symbols[1]);
   const [rollingWindow, setRollingWindow] = useState(252);
+  // A pair clicked in the matrix loads on its own; any other change waits for the button
+  const [clicked, setClicked] = useState<string | null>(null);
   const first = symbols.includes(asset1) ? asset1 : symbols[0];
   const second = symbols.includes(asset2) ? asset2 : symbols[1];
 
@@ -43,8 +45,22 @@ const CorrelationPage = () => {
         : null,
     [symbols, universe.start, range, first, second, rollingWindow]
   );
-  const view = useView('correlation', params, workspaceService.correlation);
+  const settings = (a1: string, a2: string) =>
+    [a1, a2, rollingWindow, range.start, range.end].join('|');
+  const view = useView(
+    'correlation',
+    params,
+    workspaceService.correlation,
+    clicked === settings(first, second)
+  );
   const data = view.data;
+
+  const selectPair = (row: string, column: string) => {
+    if (row === column) return;
+    setAsset1(row);
+    setAsset2(column);
+    setClicked(settings(row, column));
+  };
 
   return (
     <Panel>
@@ -73,12 +89,19 @@ const CorrelationPage = () => {
             format="percent"
           />
           <FrameChart
+            // drawn again for a new pair: the visible series are read when a chart is drawn
+            key={`${first}|${second}`}
             frame={data.rolling_mean_returns}
             title="Mean Return"
             format="percent"
             visible={[first, second]}
           />
-          <HeatmapChart frame={data.matrix} title="Correlation Matrix" />
+          <HeatmapChart
+            frame={data.matrix}
+            title="Correlation Matrix"
+            selected={[first, second]}
+            onCellClick={selectPair}
+          />
         </Grid2>
       )}
     </Panel>
