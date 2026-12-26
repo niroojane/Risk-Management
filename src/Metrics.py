@@ -110,6 +110,268 @@ def pair_hover(fig):
     return fig
 
 
+def pair_regression(returns, asset1, asset2, periods=252):
+    """Linear regression of asset2's daily returns on asset1's, and both assets'
+    cumulative performance (base 100), over the dates of `returns`.
+
+    Returns 'pair_returns' (the points), 'regression' (one row: Beta, Alpha
+    annualized over `periods`, R², Correlation, Observations) and
+    'cumulative_performance'."""
+    pair = returns[[asset1, asset2]].dropna()
+    if len(pair) < 3:
+        raise ValueError(f"Not enough common returns for {asset1} and {asset2} ({len(pair)} days)")
+    x, y = pair[asset1], pair[asset2]
+    variance = x.var()
+    beta = x.cov(y) / variance if variance > 0 else np.nan
+    alpha = y.mean() - beta * x.mean()
+    correlation = x.corr(y)
+    regression = pd.DataFrame(
+        [[beta, alpha * periods, correlation ** 2, correlation, len(pair)]],
+        index=[f"{asset2} on {asset1}"],
+        columns=['Beta', 'Alpha', 'R²', 'Correlation', 'Observations'],
+    )
+    return {
+        'pair_returns': pair,
+        'regression': regression,
+        'cumulative_performance': (1 + pair).cumprod() * 100,
+    }
+
+
+def rolling_regression(returns, asset1, asset2, window=252):
+    """Rolling beta and R² of asset2's daily returns on asset1's over `window` days"""
+    x, y = returns[asset1], returns[asset2]
+    rolling = x.rolling(window)
+    return pd.DataFrame({
+        'Beta': rolling.cov(y) / rolling.var(),
+        'R²': rolling.corr(y) ** 2,
+    }).dropna(how='all')
+
+
+def cluster_order(correlation):
+    """Assets of a correlation matrix in the order of a hierarchical clustering
+    (average linkage on the distance sqrt((1 - correlation) / 2)), so that assets
+    that move together sit next to each other."""
+    labels = list(correlation.index)
+    if len(labels) < 3:
+        return labels
+    from scipy.cluster.hierarchy import leaves_list, linkage
+    from scipy.spatial.distance import squareform
+    c = correlation.loc[labels, labels].to_numpy(dtype=float, copy=True)
+    c = np.nan_to_num((c + c.T) / 2, nan=0.0).clip(-1, 1)
+    distance = np.sqrt((1 - c) / 2)
+    np.fill_diagonal(distance, 0)
+    tree = linkage(squareform(distance, checks=False), method='average', optimal_ordering=True)
+    return [labels[i] for i in leaves_list(tree)]
+
+
+def regime_state_labels(regimes, index):
+    """Regime known on each date of `index` (the last one up to that date), as 'R<k>'"""
+    regimes = regimes.dropna().astype(int).sort_index()
+    on_dates = regimes.reindex(regimes.index.union(index)).ffill().reindex(index).dropna()
+    return ('R' + on_dates.astype(int).astype(str)).rename('State')
+
+
+def _average_correlation(matrix):
+    values = matrix.to_numpy(dtype=float)
+    off = values[~np.eye(len(values), dtype=bool)]
+    off = off[np.isfinite(off)]
+    return off.mean() if off.size else np.nan
+
+
+def conditional_correlations(returns, states, asset1=None, asset2=None):
+    """Correlation matrix of the days of each market state (HMM regime), and a summary: days, average pairwise correlation and the pair's correlation,
+    first on all the days then per state.
+
+    Returns {'summary': DataFrame (states x columns), 'matrices': {state: DataFrame}}."""
+    states = states.reindex(returns.index).dropna()
+    returns = returns.loc[states.index]
+    groups = {'All Days': returns}
+    for state in sorted(states.unique(), key=lambda s: (len(str(s)), str(s))):
+        groups[state] = returns.loc[states == state]
+    matrices, rows = {}, {}
+    for state, days in groups.items():
+        matrix = days.corr(min_periods=3)
+        matrices[state] = matrix
+        row = {'Days': len(days), 'Share of Days': len(days) / max(len(returns), 1),
+               'Average Correlation': _average_correlation(matrix)}
+        if asset1 in matrix.index and asset2 in matrix.columns:
+            row['Pair Correlation'] = matrix.loc[asset1, asset2]
+        rows[state] = row
+    summary = pd.DataFrame.from_dict(rows, orient='index')
+    return {'summary': summary, 'matrices': {k: v.round(2) for k, v in matrices.items()}}
+
+
+REGIME_COLORS = ['#16a34a', '#84cc16', '#eab308', '#f97316', '#dc2626', '#7f1d1d']
+
+
+def regime_colors(n_states):
+    """One colour per regime, from green (regime 0, the calmest) to red"""
+    if n_states <= 1:
+        return REGIME_COLORS[:1]
+    last = len(REGIME_COLORS) - 1
+    return [REGIME_COLORS[round(k * last / (n_states - 1))] for k in range(n_states)]
+
+
+def add_regime_shading(fig, periods, n_states=None, opacity=0.25):
+    """Shades the periods of each HMM regime behind a date-indexed Plotly figure
+    (periods: Regime.regime_periods), clipped to the figure's dates, with a legend entry per regime."""
+    if periods is None or len(periods) == 0:
+        return fig
+    n_states = n_states or int(periods['Regime'].max()) + 1
+    colors = regime_colors(n_states)
+    dates = [pd.Timestamp(v) for trace in fig.data for v in (trace.x if trace.x is not None else [])]
+    if dates:
+        first, last = min(dates), max(dates)
+        periods = periods[(pd.to_datetime(periods['End']) >= first) & (pd.to_datetime(periods['Start']) <= last)]
+    shapes = [dict(type='rect', xref='x', yref='paper', x0=row.Start, x1=row.End, y0=0, y1=1,
+                   fillcolor=colors[int(row.Regime) % len(colors)], opacity=opacity, line_width=0, layer='below')
+              for row in periods.itertuples()]
+    fig.update_layout(shapes=list(fig.layout.shapes or []) + shapes)
+    for k in sorted(periods['Regime'].astype(int).unique()):
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode='markers', name=f'R{k}', showlegend=True,
+                                 marker=dict(size=10, symbol='square', color=colors[k % len(colors)]),
+                                 hoverinfo='skip'))
+    return fig
+
+
+def line_figure(frame, title, pct=False, periods=None, n_states=None, visible=None, width=800, height=400):
+    """Date-indexed lines on the notebooks' black theme, with the HMM regimes shaded when given"""
+    fig = px.line(frame, render_mode='svg')
+    _dark(fig, title, width, height)
+    fig.update_layout(xaxis_title=None, yaxis_title=None)
+    if pct:
+        fig.update_layout(yaxis_tickformat='.2%')
+    if visible is not None:
+        fig.update_traces(visible='legendonly', selector=lambda t: t.name not in visible)
+    return add_regime_shading(fig, periods, n_states)
+
+
+def conditional_summary_figure(summary, pair=None, note=None, width=800, height=400):
+    """Average pairwise correlation and the pair's correlation, on all days and per market state"""
+    columns = [c for c in ['Average Correlation', 'Pair Correlation'] if c in summary.columns]
+    names = {'Pair Correlation': f'{pair} Correlation' if pair else 'Pair Correlation'}
+    fig = go.Figure([
+        go.Bar(x=list(summary.index), y=summary[c], name=names.get(c, c),
+               marker_color=['#2563eb', '#f97316'][i],
+               customdata=np.stack([summary['Days'], summary['Share of Days']], axis=1),
+               hovertemplate='%{x}<br>' + names.get(c, c) + ': %{y:.2f}<br>%{customdata[0]} days '
+                             '(%{customdata[1]:.0%})<extra></extra>')
+        for i, c in enumerate(columns)
+    ])
+    _dark(fig, 'Correlation by Market State' + (f'<br><sup>{_escape(note)}</sup>' if note else ''), width, height)
+    fig.update_layout(barmode='group', yaxis_tickformat='.2f')
+    return fig
+
+
+def correlation_matrix_figure(matrices, order=None, width=800, height=400):
+    """Correlation matrices (All Days first, then one per market state) in one Plotly figure, with
+    buttons to switch between them; `order`: the assets' order (e.g. cluster_order)"""
+    fig = go.Figure()
+    states = list(matrices)
+    low = min(float(np.nanmin(m.to_numpy(dtype=float))) for m in matrices.values() if m.size)
+    for i, state in enumerate(states):
+        matrix = matrices[state]
+        labels = order or list(matrix.index)
+        matrix = matrix.loc[labels, labels]
+
+        def asset(label):
+            name = asset_name(label)
+            return f'<b>{_escape(str(label))}</b>' + (f' {_escape(name)}' if name else '')
+
+        pairs = [[f'{asset(r)}<br>{asset(c)}' for c in labels] for r in labels]
+        fig.add_trace(go.Heatmap(z=matrix.to_numpy(), x=labels, y=labels, colorscale='Blues', zmin=low, zmax=1,
+                                 xgap=2, ygap=2, texttemplate='%{z:.2f}', customdata=pairs, visible=i == 0,
+                                 hovertemplate='%{customdata}<br>Correlation: %{z:.2f}<extra></extra>'))
+    _dark(fig, f'Correlation Matrix: {states[0]}', width, height)
+    fig.update_yaxes(autorange='reversed')
+    if len(states) > 1:
+        buttons = [dict(label=state, method='update',
+                        args=[{'visible': [j == i for j in range(len(states))]},
+                              {'title': f'Correlation Matrix: {state}'}])
+                   for i, state in enumerate(states)]
+        fig.update_layout(updatemenus=[dict(type='buttons', direction='right', buttons=buttons, x=1, xanchor='right',
+                                            y=1.12, yanchor='bottom', bgcolor='#d4d4d4', bordercolor='#737373',
+                                            font=dict(color='#111111', size=11))])
+    return fig
+
+
+def _dark(fig, title, width, height):
+    fig.update_layout(title=title, plot_bgcolor='black', paper_bgcolor='black', font_color='white',
+                      width=width, height=height, legend_title_text=None,
+                      xaxis=dict(gridcolor='#333333'), yaxis=dict(gridcolor='#333333'))
+    return fig
+
+
+def pair_regression_figure(result, regimes=None, n_states=None, sample=None, width=800, height=400):
+    """Scatter of the pair's daily returns with the fitted line (result of pair_regression).
+
+    With `regimes` (HMM regime of each date), the points are coloured by regime, one legend
+    entry each. `sample`: the regimes ('R0'..., 'No regime') the regression is fitted on
+    (default all); the others start hidden in the legend."""
+    pair, stats = result['pair_returns'], result['regression'].iloc[0]
+    asset1, asset2 = pair.columns
+    hover = ('%{customdata}<br>' + f'{_escape(asset1)}: ' + '%{x:.2%}<br>'
+             + f'{_escape(asset2)}: ' + '%{y:.2%}<extra></extra>')
+    dates = pair.index.strftime('%Y-%m-%d')
+    with_regimes = regimes is not None and len(regimes.dropna()) > 0
+    if with_regimes:
+        labels = regime_state_labels(regimes, pair.index).reindex(pair.index)
+        n_states = n_states or int(regimes.max()) + 1
+        colors = regime_colors(n_states)
+        groups = [(f'R{k}', colors[k], (labels == f'R{k}').to_numpy()) for k in range(n_states)]
+        groups.append(('No regime', MUTED_COLOR, labels.isna().to_numpy()))
+        groups = [g for g in groups if g[2].any()]
+        line_color = 'white'
+    else:
+        groups = [('Daily returns', '#2563eb', np.ones(len(pair), dtype=bool))]
+        line_color = '#f97316'
+    names = [g[0] for g in groups]
+    chosen = names if sample is None or not with_regimes else [n for n in names if n in set(sample)]
+    partial = len(chosen) < len(names)
+    in_sample = np.zeros(len(pair), dtype=bool)
+    for name, _, mask in groups:
+        if name in chosen:
+            in_sample |= mask
+    if partial:
+        # fitted on the regimes chosen only
+        fit = pair_regression(pair[in_sample], asset1, asset2)['regression'].iloc[0] if in_sample.sum() >= 3 else None
+    else:
+        fit = stats
+
+    traces = []
+    for name, color, mask in groups:
+        suffix = f' · {name}' if name.startswith('R') else ''
+        traces.append(go.Scattergl(x=pair[asset1][mask], y=pair[asset2][mask], mode='markers', name=name,
+                                   visible=True if name in chosen else 'legendonly',
+                                   marker=dict(size=5, color=color, opacity=0.75 if with_regimes else 0.55),
+                                   customdata=[d + suffix for d in dates[mask]], hovertemplate=hover))
+    if fit is not None:
+        x = pair[asset1].to_numpy()[in_sample]
+        line_x = np.array([x.min(), x.max()])
+        traces.append(go.Scatter(x=line_x, y=fit['Alpha'] / 252 + fit['Beta'] * line_x, mode='lines',
+                                 name='Regression', line=dict(color=line_color, width=2), hoverinfo='skip'))
+    fig = go.Figure(traces)
+    if fit is None:
+        title = f'{asset2} vs {asset1} (not enough days in the regimes chosen for a regression)'
+    else:
+        title = (f"{asset2} vs {asset1} (β {fit['Beta']:.2f}, R² {fit['R²']:.2f}, "
+                 f"α {fit['Alpha']:.2%} a year" + (f", on {', '.join(chosen)}" if partial else '') + ')')
+    _dark(fig, title, width, height)
+    fig.update_layout(xaxis_title=f'{asset1} daily return', yaxis_title=f'{asset2} daily return',
+                      xaxis_tickformat='.1%', yaxis_tickformat='.1%',
+                      legend=dict(orientation='h', yanchor='top', y=-0.18, x=0))
+    return fig
+
+
+def cumulative_performance_figure(result, width=800, height=400):
+    """Cumulative performance (base 100) of the pair (result of pair_regression)"""
+    fig = px.line(result['cumulative_performance'], render_mode='svg',
+                  color_discrete_sequence=['#2563eb', '#f97316'])
+    _dark(fig, 'Cumulative Performance', width, height)
+    fig.update_layout(xaxis_title=None, yaxis_title=None)
+    return fig
+
+
 def display_scrollable_df(df, max_height="50vh", max_width="90vw"):
     df, labels = _with_asset_names(df)
     table = df.to_html(classes='table', border=0, index=True)

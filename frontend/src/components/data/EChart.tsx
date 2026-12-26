@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ChartHeader } from './ChartHeader';
 import * as echarts from 'echarts/core';
 import type { EChartsCoreOption } from 'echarts/core';
-import { BarChart, HeatmapChart, ScatterChart } from 'echarts/charts';
+import { BarChart, HeatmapChart, LineChart, ScatterChart } from 'echarts/charts';
 import {
   DataZoomComponent,
   GridComponent,
@@ -20,6 +20,7 @@ import { useChartTheme } from '@/hooks/useTheme';
 echarts.use([
   BarChart,
   HeatmapChart,
+  LineChart,
   ScatterChart,
   DataZoomComponent,
   GridComponent,
@@ -44,6 +45,8 @@ export interface EChartProps {
   height?: number;
   /** Click on a data item (a bar, a heatmap cell...): ECharts' event parameters */
   onClick?: (params: echarts.ECElementEvent) => void;
+  /** Series shown / hidden from the legend, after each change ({series name: shown}) */
+  onLegendSelect?: (selected: Record<string, boolean>) => void;
 }
 
 /** Thin wrapper around an ECharts instance: replaces the option on change, resizes with its box */
@@ -54,15 +57,18 @@ export const EChart = ({
   actions,
   height = 400,
   onClick,
+  onLegendSelect,
 }: EChartProps) => {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const theme = useChartTheme();
   // Read by the click handler, so a new callback doesn't make a new chart instance
   const onClickRef = useRef(onClick);
+  const onLegendSelectRef = useRef(onLegendSelect);
   useEffect(() => {
     onClickRef.current = onClick;
-  }, [onClick]);
+    onLegendSelectRef.current = onLegendSelect;
+  }, [onClick, onLegendSelect]);
 
   // ECharts takes its theme at init: a light / dark switch makes a new instance
   useEffect(() => {
@@ -84,12 +90,15 @@ export const EChart = ({
       const now = Date.now();
       if (name !== last.name || now - last.time > DOUBLE_CLICK_MS) {
         last = { name, time: now };
+        onLegendSelectRef.current?.(selected);
         return;
       }
       last = { name: '', time: 0 };
       const names = Object.keys(selected);
       const show = !names.every((n) => selected[n]);
-      chart.setOption({ legend: { selected: Object.fromEntries(names.map((n) => [n, show])) } });
+      const all = Object.fromEntries(names.map((n) => [n, show]));
+      chart.setOption({ legend: { selected: all } });
+      onLegendSelectRef.current?.(all);
     });
 
     return () => {

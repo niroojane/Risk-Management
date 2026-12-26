@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
+import type { ReactNode } from 'react';
 import type { EChartsCoreOption } from 'echarts/core';
-import type { Frame } from '@/types/workspace';
+import type { Frame, RegimeBands } from '@/types/workspace';
 import { useAssetNames } from '@/hooks/useAssetNames';
 import { useChartTheme } from '@/hooks/useTheme';
 import { EChart } from './EChart';
@@ -17,6 +18,8 @@ export interface FrameChartProps {
   format?: ValueFormat;
   barmode?: 'group' | 'relative' | 'stack';
   height?: number;
+  /** HMM regimes shaded behind the lines (line charts only) */
+  regimes?: RegimeBands | null;
 }
 
 /**
@@ -31,6 +34,7 @@ export const FrameChart = ({
   format = 'number',
   barmode = 'group',
   height,
+  regimes,
 }: FrameChartProps) => {
   if (!frame || frame.index.length === 0) return null;
   if (kind === 'line') {
@@ -43,6 +47,7 @@ export const FrameChart = ({
         visible={visible}
         format={format}
         height={height}
+        regimes={regimes}
       />
     );
   }
@@ -136,13 +141,18 @@ export interface HeatmapChartProps {
   onCellClick?: (row: string, column: string) => void;
   /** Row and column outlined (with the symmetric cell), e.g. the selected pair */
   selected?: [string, string];
+  /** Shown under the title (default: the click hint when cells are clickable) */
+  subtitle?: string;
+  /** Controls at the right of the title */
+  actions?: ReactNode;
 }
 
 type HeatCell = {
   value: [number, number, number | null];
-  itemStyle?: object;
   label?: { color: string };
 };
+
+const OUTLINE_COLOR = '#f97316';
 
 /** Colours of the heatmap, light to dark; a value in the darker part is written in white */
 const HEAT_COLORS = ['#f7fbff', '#6baed6', '#08306b'];
@@ -167,6 +177,8 @@ export const HeatmapChart = ({
   height = 450,
   onCellClick,
   selected,
+  subtitle,
+  actions,
 }: HeatmapChartProps) => {
   const theme = useChartTheme();
   const names = useAssetNames(frame ? [...frame.index, ...frame.columns] : []);
@@ -181,17 +193,15 @@ export const HeatmapChart = ({
     const max = Math.max(...numbers);
     const { fontSize, decimals } = cellText(Math.max(frame.index.length, frame.columns.length));
     const cells: HeatCell[] = [];
+    // the selected cells are outlined by a series drawn over the matrix: an outline on the
+    // cell itself would be partly covered by the neighbours drawn after it
+    const outlined: [number, number, number][] = [];
     frame.data.forEach((row, y) =>
       row.forEach((value, x) => {
         const v = typeof value === 'number' ? value : null;
         const dark = v !== null && max > min && (v - min) / (max - min) >= DARK_FROM;
-        cells.push({
-          value: [x, y, v],
-          label: { color: dark ? '#ffffff' : '#0f172a' },
-          ...(isSelected(frame.index[y], frame.columns[x])
-            ? { itemStyle: { borderColor: '#f97316', borderWidth: 3 } }
-            : {}),
-        });
+        cells.push({ value: [x, y, v], label: { color: dark ? '#ffffff' : '#0f172a' } });
+        if (isSelected(frame.index[y], frame.columns[x])) outlined.push([x, y, v ?? 0]);
       })
     );
     return {
@@ -223,12 +233,18 @@ export const HeatmapChart = ({
         splitArea: { show: true },
       },
       // colour only: every cell is labelled with its value
-      visualMap: {
-        show: false,
-        min,
-        max,
-        inRange: { color: HEAT_COLORS },
-      },
+      visualMap: [
+        { show: false, min, max, seriesIndex: 0, inRange: { color: HEAT_COLORS } },
+        // ECharts needs a visualMap on every heatmap: the outline series gets a transparent fill
+        {
+          show: false,
+          min,
+          max,
+          seriesIndex: 1,
+          inRange: { color: ['rgba(0,0,0,0)'] },
+          outOfRange: { color: ['rgba(0,0,0,0)'] },
+        },
+      ],
       series: [
         {
           type: 'heatmap',
@@ -241,6 +257,15 @@ export const HeatmapChart = ({
           },
           itemStyle: { borderColor: 'transparent', borderWidth: 2 },
           cursor: onCellClick ? 'pointer' : 'default',
+        },
+        {
+          type: 'heatmap',
+          data: outlined,
+          silent: true,
+          z: 3,
+          label: { show: false },
+          itemStyle: { color: 'rgba(0,0,0,0)', borderColor: OUTLINE_COLOR, borderWidth: 2.5 },
+          emphasis: { disabled: true },
         },
       ],
     };
@@ -258,7 +283,8 @@ export const HeatmapChart = ({
     <EChart
       option={option}
       title={title}
-      subtitle={onCellClick ? 'Click a cell to select the pair' : undefined}
+      subtitle={subtitle ?? (onCellClick ? 'Click a cell to select the pair' : undefined)}
+      actions={actions}
       height={heatmapHeight(frame.index.length, height)}
       onClick={handleClick}
     />

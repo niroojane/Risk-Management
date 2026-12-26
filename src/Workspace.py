@@ -23,7 +23,12 @@ from .Metrics import (
     frontier_data,
     get_monthly_metrics,
     get_portfolio_risk,
+    cluster_order,
+    conditional_correlations,
     get_yearly_metrics,
+    pair_regression,
+    regime_state_labels,
+    rolling_regression,
     rebalanced_metrics,
 )
 from .Rebalancing import (
@@ -559,12 +564,17 @@ def pca_view(returns: pd.DataFrame, num_components: int = 5, component: str = 'P
 
 
 def correlation_view(returns: pd.DataFrame, asset1: str, asset2: str, window: int = 252,
-                     start=None, end=None) -> dict:
+                     start=None, end=None, regimes: Optional[pd.Series] = None) -> dict:
     """Rolling pair correlation, rolling mean returns, PC1's explained variance
-    over time and the correlation matrix of [start, end] (Market Risk > Correlation).
+    over time, the correlation matrix of [start, end], and the pair's regression
+    and cumulative performance over [start, end] (Market Risk > Correlation).
 
     `returns` may start before `start`: the rolling charts then reach back one
-    window, so they start on `start` whatever the date range."""
+    window, so they start on `start` whatever the date range.
+
+    Also the rolling beta / R² of asset2 on asset1, the clustering order of the
+    matrix ('cluster_order') and, when `regimes` (HMM regime of each date) is given,
+    the matrix of each regime ('conditional', else None)."""
     for asset in (asset1, asset2):
         if asset not in returns.columns:
             raise ValueError(f"'{asset}' is not in the universe")
@@ -574,13 +584,25 @@ def correlation_view(returns: pd.DataFrame, asset1: str, asset2: str, window: in
     end = returns.index[-1] if end is None else end
     rolling = _lookback(returns, start, end, window)
     _check_window(rolling, window)
+    in_range = returns.loc[start:end]
+    matrix = in_range.corr()
+    conditional = None
+    if regimes is not None:
+        states = regime_state_labels(regimes, in_range.index)
+        if states.empty:
+            raise ValueError("The regime model has no regime in the date range")
+        conditional = conditional_correlations(in_range, states, asset1, asset2)
 
     return {
         'rolling_correlation': rolling[asset1].rolling(window).corr(rolling[asset2]).dropna()
         .to_frame(f"{asset1}/{asset2}"),
         'rolling_mean_returns': rolling.rolling(window).mean().dropna(how='all') * 252,
         'first_component': first_pca_over_time(rolling, window=window).rename(columns={0: 'PC1'}),
-        'matrix': returns.loc[start:end].corr().round(2),
+        'matrix': matrix.round(2),
+        'cluster_order': cluster_order(matrix),
+        'rolling_regression': rolling_regression(rolling, asset1, asset2, window).loc[start:],
+        'conditional': conditional,
+        **pair_regression(in_range, asset1, asset2),
     }
 
 

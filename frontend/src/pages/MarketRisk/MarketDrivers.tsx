@@ -15,7 +15,9 @@ import { workspaceService } from '@/services/workspaceService';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import type { RebalancingFrequency } from '@/types/workspace';
 import { fromFirstRow, rebaseFrame } from '@/utils/frame';
+import { useMarketRegime } from '@/hooks/useMarketRegime';
 import { RequireUniverse } from '../shared/Guards';
+import { RegimeField, RegimeLegend } from '../shared/RegimeField';
 
 const FREQUENCIES: RebalancingFrequency[] = ['Yearly', 'Quarterly', 'Monthly'];
 
@@ -27,6 +29,7 @@ const MarketDriversPage = () => {
   const [component, setComponent] = useState('PC1');
   const [rollingWindow, setRollingWindow] = useState(252);
   const benchmark = useBenchmark();
+  const regime = useMarketRegime();
 
   const workspace = useWorkspacePayload('market', frequency, historical);
   const params = useMemo(
@@ -66,19 +69,23 @@ const MarketDriversPage = () => {
           onChange={setComponent}
         />
         <NumberField label="Window" value={rollingWindow} min={10} onChange={setRollingWindow} />
+        <RegimeField regime={regime} />
         <RunButton onClick={view.run} loading={view.isFetching}>
           Get Market Drivers
         </RunButton>
       </Toolbar>
+      <RegimeLegend regime={regime} />
       <ViewStatus {...view} />
       {data && (
         <Grid2>
           <FrameChart
+            regimes={regime.bands}
             frame={data.performance}
             title="Performance Comparison"
             visible={['Market Index', 'Fund', benchmark.label, HISTORICAL]}
           />
           <FrameChart
+            regimes={regime.bands}
             frame={data.vol_contribution}
             title="Market Volatility"
             format="percent"
@@ -86,18 +93,21 @@ const MarketDriversPage = () => {
           />
           <FrameChart frame={data.drivers} title="Market Drivers" visible={['Market Index']} />
           <FrameChart
+            regimes={regime.bands}
             frame={data.idiosyncratic_contribution}
             title="Market Intrinsic Volatility"
             format="percent"
             visible={['Total Idiosyncratic Vol']}
           />
           <FrameChart
+            regimes={regime.bands}
             frame={data.correlation_contribution}
             title="Market Correlation"
             format="percent"
             visible={['Total Correlation']}
           />
           <FrameChart
+            regimes={regime.bands}
             frame={data.weights}
             title="Market Weights"
             format="percent"

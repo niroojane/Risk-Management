@@ -22,6 +22,19 @@ export const frameFromRecords = (records: Record<string, Record<string, Cell>>):
   };
 };
 
+/** A square matrix with its rows and columns in `order` (labels it doesn't have are left out) */
+export const reorderMatrix = (frame: Frame, order: string[]): Frame => {
+  const labels = order.filter((l) => frame.index.includes(l) && frame.columns.includes(l));
+  if (labels.length !== frame.index.length) return frame;
+  const rows = labels.map((l) => frame.index.indexOf(l));
+  const cols = labels.map((l) => frame.columns.indexOf(l));
+  return {
+    index: labels,
+    columns: labels,
+    data: rows.map((i) => cols.map((j) => frame.data[i][j])),
+  };
+};
+
 /** Rows become columns and columns become rows */
 export const transposeFrame = (frame: Frame): Frame => ({
   index: frame.columns,

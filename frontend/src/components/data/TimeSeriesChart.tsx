@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ColorType, LineSeries, createChart } from 'lightweight-charts';
+import { ColorType, HistogramSeries, LineSeries, createChart } from 'lightweight-charts';
 import type { IChartApi, ISeriesApi, MouseEventParams, Time } from 'lightweight-charts';
 import { cn } from '@/utils/cn';
+import { regimesOfDates } from '@/utils/regimes';
 import { useAssetNames } from '@/hooks/useAssetNames';
-import type { Frame } from '@/types/workspace';
+import type { Frame, RegimeBands } from '@/types/workspace';
 import { useChartTheme } from '@/hooks/useTheme';
 import { formatValue, seriesColor } from './theme';
 import type { ValueFormat } from './theme';
@@ -28,7 +29,19 @@ export interface TimeSeriesChartProps {
   visible?: string[];
   format?: ValueFormat;
   height?: number;
+  /** HMM regimes shaded behind the lines */
+  regimes?: RegimeBands | null;
 }
+
+/** Opacity (hex alpha) of the regime shading */
+const REGIME_ALPHA = '2e';
+
+/** Colour of the regime of each date, or null before the first regime */
+const regimeColors = (times: string[], bands: RegimeBands): (string | null)[] =>
+  regimesOfDates(times, bands).map((regime) => {
+    const color = regime === null ? undefined : bands.colors[regime % bands.colors.length];
+    return color ? color + REGIME_ALPHA : null;
+  });
 
 /**
  * Date-indexed lines drawn with TradingView Lightweight Charts, with a clickable
@@ -40,6 +53,7 @@ export const TimeSeriesChart = ({
   visible,
   format = 'number',
   height = 360,
+  regimes,
 }: TimeSeriesChartProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -90,6 +104,27 @@ export const TimeSeriesChart = ({
       timeScale: { borderVisible: false, minBarSpacing: 0.001 },
       localization: { priceFormatter: (price: number) => formatValue(price, format) },
     });
+
+    // Regimes first, so the lines are drawn over them: a full-height bar per date on its own scale
+    if (regimes && regimes.periods.length) {
+      const shading = chart.addSeries(HistogramSeries, {
+        priceScaleId: 'regimes',
+        priceLineVisible: false,
+        lastValueVisible: false,
+        base: 0,
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }),
+      });
+      chart.priceScale('regimes').applyOptions({
+        visible: false,
+        scaleMargins: { top: 0, bottom: 0 },
+      });
+      const colors = regimeColors(frame.index, regimes);
+      shading.setData(
+        frame.index.map((time, i) =>
+          colors[i] ? { time: time as Time, value: 1, color: colors[i]! } : { time: time as Time }
+        )
+      );
+    }
 
     const map = new Map<string, ISeriesApi<'Line'>>();
     frame.columns.forEach((column, j) => {
@@ -166,7 +201,7 @@ export const TimeSeriesChart = ({
       chartRef.current = null;
       seriesRef.current = new Map();
     };
-  }, [frame, format]);
+  }, [frame, format, regimes]);
 
   useEffect(() => {
     themeRef.current = theme;

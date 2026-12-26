@@ -61,7 +61,7 @@ Routes mirror the notebook tabs (`src/routes/routes.config.ts`). Groups render a
 | `/strategy/{builder,positioning,returns}` | Strategy › Strategy / Positioning / Strategy Return | `/strategy/{optimize,backtest,regime-scenarios}`, `/portfolio/{performance,calendar}`, `/account/*` |
 | `/portfolio/pnl/{analysis,returns,beta}`, `/portfolio/{positioning,calendar}` | Current Portfolio › P&L / Positioning / Calendar Return | `/portfolio/*`, `/account/*` |
 | `/risk/volatility/{contribution,trajectory,tracking-error}`, `/risk/var/{simulation,history}` | Risk Analysis | `/risk/*`, `/metrics/var` |
-| `/market-risk/{pca,correlation,drivers}` | Market Risk | `/market-risk/{pca-analysis,correlation-analysis,drivers}` |
+| `/market-risk/{pca,correlation,drivers}` | Market Risk | `/market-risk/{pca-analysis,correlation-analysis,drivers,regimes}` |
 
 Workspace views send the named series with `useWorkspacePayload`: the allocations, the Fund / Core / Overlay schedules, the benchmark and the Historical Portfolio. Results come back as pandas frames in split layout (`Frame`: `index`, `columns`, `data`).
 
@@ -69,6 +69,7 @@ Workspace views send the named series with `useWorkspacePayload`: the allocation
 
 `src/components/data`:
 - `TimeSeriesChart`: TradingView Lightweight Charts, for date-indexed lines. It has a clickable legend and shows values under the crosshair.
+  Pass `regimes` (from `useMarketRegime`, `src/hooks/useMarketRegime.ts`) to shade the HMM regimes of a scenario behind the lines: the Market Risk sub-tabs do, with the scenario picked in `RegimeField` (multi-asset profile only).
 - `EChart`: Apache ECharts (tree-shaken), for bars, heatmaps, scatter and histograms.
 - `FrameChart`: picks between the two for a `Frame`. Pass `visible` to choose the series shown at first.
 

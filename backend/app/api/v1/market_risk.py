@@ -3,7 +3,7 @@ from fastapi import APIRouter
 
 from app.controllers.market_risk import MarketRiskController
 from app.core.dependencies import AccountServiceDep, RequiredPriceServiceDep
-from app.schemas.market_risk import CorrelationViewRequest, MarketDriversRequest, PCAViewRequest
+from app.schemas.market_risk import CorrelationViewRequest, MarketDriversRequest, PCAViewRequest, RegimeRequest
 from app.schemas.workspace import ViewResponse
 
 router = APIRouter(prefix="/market-risk", tags=["Market Risk"])
@@ -19,6 +19,12 @@ async def pca_analysis(request: PCAViewRequest, price_service: RequiredPriceServ
 async def correlation_analysis(request: CorrelationViewRequest, price_service: RequiredPriceServiceDep) -> ViewResponse:
     """Rolling pair correlation, rolling mean returns, PC1 over time and correlation matrix"""
     return await MarketRiskController(price_service).get_correlation_view(request)
+
+
+@router.post("/regimes", response_model=ViewResponse)
+async def regimes(request: RegimeRequest, price_service: RequiredPriceServiceDep) -> ViewResponse:
+    """Periods of each regime of an HMM scenario (multi-asset profile), to shade the market charts"""
+    return await MarketRiskController(price_service).get_regimes(request)
 
 
 @router.post("/drivers", response_model=ViewResponse)

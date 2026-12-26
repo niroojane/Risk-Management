@@ -13,7 +13,9 @@ import {
 import { useView } from '@/hooks/useWorkspace';
 import { workspaceService } from '@/services/workspaceService';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { useMarketRegime } from '@/hooks/useMarketRegime';
 import { RequireUniverse } from '../shared/Guards';
+import { RegimeField, RegimeLegend } from '../shared/RegimeField';
 
 /** Market Risk > Market Risk: principal components of the selected universe */
 const MarketRiskPage = () => {
@@ -23,6 +25,7 @@ const MarketRiskPage = () => {
   const [components, setComponents] = useState(Math.min(5, symbols.length));
   const [component, setComponent] = useState('PC1');
   const [closest, setClosest] = useState(5);
+  const regime = useMarketRegime();
 
   const params = useMemo(
     () =>
@@ -67,10 +70,12 @@ const MarketRiskPage = () => {
           max={symbols.length}
           onChange={setClosest}
         />
+        <RegimeField regime={regime} />
         <RunButton onClick={view.run} loading={view.isFetching}>
           Market Risk Analysis
         </RunButton>
       </Toolbar>
+      <RegimeLegend regime={regime} />
       <ViewStatus {...view} />
       {data && (
         <Grid2>
@@ -80,14 +85,14 @@ const MarketRiskPage = () => {
             kind="bar"
             format="percent"
           />
-          <FrameChart frame={data.eigen_index} title="Eigen Index" />
+          <FrameChart frame={data.eigen_index} title="Eigen Index" regimes={regime.bands} />
           <FrameChart
             frame={data.eigen_weights}
             title="Eigen Weights"
             kind="bar"
             format="percent"
           />
-          <FrameChart frame={data.similarity} title="PCA Similarity" />
+          <FrameChart frame={data.similarity} title="PCA Similarity" regimes={regime.bands} />
         </Grid2>
       )}
     </Panel>

@@ -979,3 +979,30 @@ def regime_schedules(prices, strategies, path=None, groups=None):
         schedules[key] = out['weights']
         messages += [f"{regime_label(key)}: {m}" for m in out['warnings']]
     return schedules, messages
+
+
+def scenario_settings(key):
+    """Complete settings of a scenario, from its name or its strategy key 'regime:<name>'."""
+    name = key[len(REGIME_PREFIX):] if is_regime_key(key) else key
+    scenarios = regime_scenarios()
+    if name not in scenarios:
+        raise ValueError(f"Unknown regime scenario '{name}' (saved scenarios: {', '.join(scenarios)}).")
+    return scenarios[name]
+
+
+def regime_states(settings, prices=None, groups=None, index_prices=None):
+    """Regime (0 = first of the scenario's order, e.g. the calmest) of each date of the
+    scenario's model, as the HMM Regime App fits it (cached, see fit_regimes)."""
+    result = fit_regimes(complete_settings(settings), prices, groups, index_prices)
+    return result['regimes'].dropna().astype(int)
+
+
+def regime_periods(regimes):
+    """Runs of the same regime: one row per period, with its first date ('Start'), the
+    first date of the next period ('End', the last date for the last one) and 'Regime'."""
+    regimes = regimes.dropna().astype(int)
+    if regimes.empty:
+        return pd.DataFrame(columns=['Start', 'End', 'Regime'])
+    starts = regimes.index[regimes.ne(regimes.shift()).values]
+    ends = list(starts[1:]) + [regimes.index[-1]]
+    return pd.DataFrame({'Start': starts, 'End': ends, 'Regime': regimes.loc[starts].to_numpy()})

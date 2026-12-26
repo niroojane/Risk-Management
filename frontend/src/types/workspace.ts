@@ -190,6 +190,32 @@ export interface CorrelationView {
   rolling_mean_returns: Frame;
   first_component: Frame;
   matrix: Frame;
+  /** Daily returns of the pair over the date range (asset 1, asset 2) */
+  pair_returns: Frame;
+  /** One row: Beta, Alpha (annualized), R², Correlation, Observations of asset 2 on asset 1 */
+  regression: Frame;
+  /** Both assets' performance, base 100 */
+  cumulative_performance: Frame;
+  /** Rolling Beta and R² of asset 2 on asset 1 */
+  rolling_regression: Frame;
+  /** The assets in the order of a hierarchical clustering of the matrix */
+  cluster_order: string[];
+  /** With an HMM scenario: the matrix of each regime ('All Days' first) and a summary per regime */
+  conditional: { summary: Frame; matrices: Record<string, Frame> } | null;
+}
+
+/** Periods of each regime of an HMM scenario (index: start; columns End, Regime) */
+export interface RegimeView {
+  periods: Frame;
+  n_states: number;
+  order_by: string;
+}
+
+/** Regimes shaded behind the date-indexed charts */
+export interface RegimeBands {
+  periods: { start: string; end: string; regime: number }[];
+  /** One colour per regime, regime 0 first */
+  colors: string[];
 }
 
 export interface MarketDriversView {

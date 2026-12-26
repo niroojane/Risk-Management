@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.common import RebalancingFrequency
 from app.schemas.analytics import AnalyticsRequest
@@ -22,11 +22,18 @@ class CorrelationViewRequest(AnalyticsRequest):
     history_start: Optional[datetime] = Field(
         None, description="Start of the price history the rolling windows can reach back to (default: start_date)"
     )
+    regime: Optional[str] = Field(
+        None, description="HMM scenario ('regime:<name>'): adds the correlation matrix of each regime"
+    )
 
     @field_validator('asset1', 'asset2')
     @classmethod
     def upper(cls, v: str) -> str:
         return v.strip().upper()
+
+
+class RegimeRequest(BaseModel):
+    regime: str = Field(..., description="HMM scenario ('regime:<name>' or its name)")
 
 
 class MarketDriversRequest(WorkspaceRequest):

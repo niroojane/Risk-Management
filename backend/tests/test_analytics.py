@@ -262,3 +262,34 @@ class TestSerialization:
         frame = pd.DataFrame({"a": [1.0, np.nan]}, index=pd.to_datetime(["2024-01-01", "2024-01-02"]))
         assert frame_to_dict(frame) == {"2024-01-01": {"a": 1.0}, "2024-01-02": {"a": None}}
         assert series_to_dict(frame["a"]) == {"2024-01-01": 1.0, "2024-01-02": None}
+
+
+class TestRegimePeriods:
+    def test_runs_of_the_same_regime(self):
+        from src.Regime import regime_periods
+        dates = pd.bdate_range("2024-01-01", periods=6)
+        periods = regime_periods(pd.Series([0, 0, 2, 2, 2, 1], index=dates))
+        assert list(periods["Regime"]) == [0, 2, 1]
+        assert list(periods["Start"]) == [dates[0], dates[2], dates[5]]
+        assert list(periods["End"]) == [dates[2], dates[5], dates[5]]
+
+    def test_regime_known_on_each_date(self):
+        from src.Metrics import regime_state_labels
+        regimes = pd.Series([1, 3], index=pd.to_datetime(["2024-01-01", "2024-01-04"]))
+        days = pd.date_range("2023-12-31", "2024-01-05")
+        states = regime_state_labels(regimes, days)
+        assert list(states) == ["R1", "R1", "R1", "R3", "R3"]
+
+    def test_correlation_per_regime(self):
+        from src.Workspace import correlation_view
+        rng = np.random.default_rng(0)
+        dates = pd.bdate_range("2023-01-02", periods=300)
+        returns = pd.DataFrame(rng.normal(0, 0.01, (300, 3)), index=dates, columns=["A", "B", "C"])
+        regimes = pd.Series(np.repeat([0, 2, 1], 100), index=dates)
+        data = correlation_view(returns, "A", "B", window=20, regimes=regimes)
+        summary = data["conditional"]["summary"]
+        assert list(summary.index) == ["All Days", "R0", "R1", "R2"]
+        assert list(summary["Days"]) == [300, 100, 100, 100]
+        r2 = returns.iloc[100:200]
+        assert summary.loc["R2", "Pair Correlation"] == pytest.approx(r2["A"].corr(r2["B"]))
+        assert correlation_view(returns, "A", "B", window=20)["conditional"] is None

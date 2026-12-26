@@ -328,6 +328,31 @@ class TestMarketRiskViews:
         data = response.json()["data"]
         assert list(frame(data["rolling_correlation"]).columns) == ["BTCUSDT/ETHUSDT"]
         assert frame(data["matrix"]).loc["BTCUSDT", "BTCUSDT"] == 1.0
+        pair = frame(data["pair_returns"])
+        assert list(pair.columns) == ["BTCUSDT", "ETHUSDT"]
+        regression = frame(data["regression"]).iloc[0]
+        x, y = pair["BTCUSDT"], pair["ETHUSDT"]
+        assert regression["Beta"] == pytest.approx(x.cov(y) / x.var())
+        assert regression["R²"] == pytest.approx(x.corr(y) ** 2)
+        assert regression["Observations"] == len(pair)
+        performance = frame(data["cumulative_performance"])
+        assert performance.iloc[-1].to_numpy() == pytest.approx(((1 + pair).prod() * 100).to_numpy())
+
+    def test_correlation_clusters_without_regimes(self, client):
+        response = client.post("/api/v1/market-risk/correlation-analysis", json={
+            "symbols": SYMBOLS, "start_date": "2023-07-01T00:00:00", "end_date": "2024-12-31T00:00:00",
+            "asset1": "BTCUSDT", "asset2": "ETHUSDT", "window": 90,
+        })
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert sorted(data["cluster_order"]) == sorted(SYMBOLS)
+        assert list(frame(data["rolling_regression"]).columns) == ["Beta", "R²"]
+        # the matrices per market state only come with an HMM scenario
+        assert data["conditional"] is None
+
+    def test_regimes_need_the_multi_asset_profile(self, client):
+        response = client.post("/api/v1/market-risk/regimes", json={"regime": "regime:Default (initial)"})
+        assert response.status_code == 400, response.text
 
     def test_correlation_reaches_back_one_window(self, client):
         response = client.post("/api/v1/market-risk/correlation-analysis", json={

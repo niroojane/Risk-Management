@@ -7,6 +7,7 @@ import type {
   CalendarView,
   ConstraintSign,
   CorrelationView,
+  RegimeView,
   HoldingsView,
   MarketDriversView,
   Objective,
@@ -146,8 +147,10 @@ export const workspaceService = {
       asset2: string;
       window: number;
       history_start?: string;
+      regime?: string | null;
     }
   ) => post<CorrelationView>('/market-risk/correlation-analysis', params),
+  regimes: (params: { regime: string }) => post<RegimeView>('/market-risk/regimes', params),
   marketDrivers: (
     params: WorkspacePayload & {
       eigen_frequency: RebalancingFrequency;
