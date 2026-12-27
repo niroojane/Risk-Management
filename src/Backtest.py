@@ -80,6 +80,7 @@ def run_backtest(
     model_row: int = -2,
     calendar_annualization: bool = False,
     schedules: Optional[Dict[str, pd.DataFrame]] = None,
+    benchmark_prices: Optional[pd.Series] = None,
 ) -> dict:
     """Rolling optimization of `objective` blended with `overlays` [(objective, weight)].
 
@@ -87,7 +88,8 @@ def run_backtest(
     without overlays), the Model allocation (`model_row`: -2 = last complete
     period, -1 = last row), the units and simulated values of each schedule,
     the metrics table and the optimizer warnings. `benchmark` = (series name,
-    ticker).
+    ticker). `benchmark_prices`: the benchmark's prices when its ticker is not one of
+    the optimized assets (e.g. a held asset picked as the benchmark).
 
     Risk constraints: {'volatility' | 'beta' | 'tracking_error' |
     'information_ratio': (sign, limit)}; beta, tracking error and information
@@ -211,6 +213,8 @@ def run_backtest(
     benchmark_name, benchmark_ticker = benchmark
     if benchmark_ticker in prices.columns:
         values[benchmark_name] = prices[benchmark_ticker]
+    elif benchmark_prices is not None and not benchmark_prices.dropna().empty:
+        values[benchmark_name] = benchmark_prices.reindex(values.index).ffill()
 
     metrics = (calendar_backtest_metrics(values, benchmark_name) if calendar_annualization
                else backtest_metrics(values, returns, benchmark_name))

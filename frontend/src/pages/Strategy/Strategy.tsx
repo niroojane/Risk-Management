@@ -14,7 +14,15 @@ import {
   ViewStatus,
 } from '@/components/ui';
 import { useProfile } from '@/hooks/useProfile';
-import { apiErrorMessage, useBenchmark, useView, useWorkspacePayload } from '@/hooks/useWorkspace';
+import {
+  apiErrorMessage,
+  storedRows,
+  useAllocations,
+  useBenchmark,
+  useReferenceRows,
+  useView,
+  useWorkspacePayload,
+} from '@/hooks/useWorkspace';
 import { workspaceService } from '@/services/workspaceService';
 import { optimizationSymbols, useWorkspaceStore } from '@/store/workspaceStore';
 import type { ConstraintSign, RiskType, StrategyKey } from '@/types/workspace';
@@ -47,7 +55,10 @@ const StrategyPage = () => {
   const universe = store.universe!;
   // the optimizer and the backtest work on the picked tickers; the grid shows every loaded asset
   const symbols = optimizationSymbols(universe);
-  const allocationNames = store.allocations.map((a) => a.name);
+  // the stored rows plus the computed reference rows (Current Weights, the benchmark)
+  const allocations = useAllocations();
+  const referenceRows = useReferenceRows();
+  const allocationNames = allocations.map((a) => a.name);
 
   // Scenarios of the HMM Regime App, offered as 'Regime · <scenario>' strategies
   const { regime_strategies } = useProfile();
@@ -85,7 +96,7 @@ const StrategyPage = () => {
         range: store.ranges.perf,
         constraints: store.constraints,
         riskConstraints: store.riskConstraints,
-        allocations: store.allocations,
+        allocations,
         benchmark: store.benchmark,
         frequency: store.frequency,
       }),
@@ -93,7 +104,8 @@ const StrategyPage = () => {
       // the rows as they are now: one may have been added while the optimization ran
       const rows = withUserRows(grid, useWorkspaceStore.getState().allocations);
       store.setAllocations(rows, true);
-      if (store.benchmark && !rows.some((r) => r.name === store.benchmark)) {
+      const names = [...rows, ...referenceRows].map((r) => r.name);
+      if (store.benchmark && !names.includes(store.benchmark)) {
         store.setStrategy({ benchmark: null });
       }
     },
@@ -101,7 +113,7 @@ const StrategyPage = () => {
 
   const backtest = useMutation({
     mutationFn: async () => {
-      const benchWeights = store.allocations.find((a) => a.name === store.benchmark)?.weights;
+      const benchWeights = allocations.find((a) => a.name === store.benchmark)?.weights;
       const wanted = [store.objective, ...store.overlays.map((o) => o.objective)];
       if (!benchWeights && wanted.some((o) => RELATIVE.some((r) => r === o))) {
         throw new Error(
@@ -132,7 +144,7 @@ const StrategyPage = () => {
 
   const workspace = useWorkspacePayload('perf', store.frequency, false);
   // Risk limits apply with a benchmark allocation, as in 'Optimize Portfolio'
-  const hasBenchmark = store.allocations.some((a) => a.name === store.benchmark);
+  const hasBenchmark = allocations.some((a) => a.name === store.benchmark);
   const frontierRisk = useMemo(
     () => riskPayload(store.riskConstraints, hasBenchmark),
     [hasBenchmark, store.riskConstraints]
@@ -256,24 +268,24 @@ const StrategyPage = () => {
       </Panel>
 
       <Panel title="Allocations">
-        {store.allocations.length === 0 ? (
+        {allocations.length === 0 ? (
           <Notice tone="info">Click “Optimize Portfolio” to build the allocation grid.</Notice>
         ) : (
           <AllocationGrid
-            rows={store.allocations}
+            rows={allocations}
             symbols={universe.symbols}
-            onChange={(rows) => store.setAllocations(rows)}
+            onChange={(rows) => store.setAllocations(storedRows(rows, referenceRows))}
           />
         )}
         <Toolbar>
           <Button
             variant="secondary"
-            disabled={store.allocations.length === 0}
+            disabled={allocations.length === 0}
             onClick={() =>
               store.setAllocations([
                 ...store.allocations,
                 {
-                  name: newAllocationName(store.allocations),
+                  name: newAllocationName(allocations),
                   weights: Object.fromEntries(universe.symbols.map((s) => [s, 0])),
                 },
               ])
@@ -424,7 +436,7 @@ const StrategyPage = () => {
           <RunButton
             onClick={performance.run}
             loading={performance.isFetching}
-            disabled={store.allocations.length === 0 && !store.backtest}
+            disabled={allocations.length === 0 && !store.backtest}
           >
             Refresh
           </RunButton>

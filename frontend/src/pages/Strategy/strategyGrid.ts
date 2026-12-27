@@ -188,18 +188,15 @@ export const optimizeGrid = async (input: OptimizeInput) => {
     );
   }
 
-  // The real portfolio's weights today, rescaled to 100% over the held assets the universe
-  // has prices for (cash and the assets without a price are left out)
+  // 'Current Weights' is a reference row of the grid (useReferenceRows): only say which held
+  // assets it leaves out
   try {
     const held = (await workspaceService.holdings()).data.weights;
-    const { weights, missing } = currentWeights(held, universe.symbols);
-    if (weights) {
-      rows.push({ name: 'Current Weights', weights });
-      if (missing.length) {
-        messages.push(
-          `ℹ️ Current Weights: no price for ${missing.join(', ')}, the other positions are rescaled to 100%.`
-        );
-      }
+    const { missing } = currentWeights(held, universe.symbols);
+    if (missing.length) {
+      messages.push(
+        `ℹ️ Current Weights: no price for ${missing.join(', ')}, the other positions are rescaled to 100%.`
+      );
     }
   } catch {
     // account not reachable

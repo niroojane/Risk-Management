@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { useProfile } from '@/hooks/useProfile';
 import { workspaceService } from '@/services/workspaceService';
 import { currentWeights, latestWeights, round4 } from '@/utils/weights';
-import type { DateRange, RangeKey } from '@/store/workspaceStore';
+import type { AllocationRow, DateRange, RangeKey } from '@/store/workspaceStore';
 import type {
   Frame,
   RebalancingFrequency,
@@ -31,15 +31,6 @@ export const useBenchmark = () => {
   };
 };
 
-/** Allocation grid as {name: weights} */
-export const useAllocationMap = (): Record<string, Weights> => {
-  const allocations = useWorkspaceStore((s) => s.allocations);
-  return useMemo(
-    () => Object.fromEntries(allocations.map((row) => [row.name, row.weights])),
-    [allocations]
-  );
-};
-
 export const CURRENT_WEIGHTS = 'Current Weights';
 
 /** The real portfolio from the account (one request shared by every page) */
@@ -52,79 +43,75 @@ export const useHoldings = () =>
   });
 
 /**
- * Keeps two reference rows in the allocation grid, so they are in the Strategy table and in
- * every list built from the grid (Rebalanced / Buy and Hold series, risk views) without running
- * 'Optimize Portfolio' again:
+ * Reference rows of the allocation grid, computed (never stored) from the loaded universe, as
+ * src/Allocations.py does for the notebooks:
  * - 'Current Weights': the real portfolio's weights over the loaded universe;
  * - the benchmark ('Benchmark' / 'Bitcoin'): 100% in the benchmark picked in Investment Universe.
  */
-export const useSyncReferenceRows = () => {
+export const useReferenceRows = (): AllocationRow[] => {
   const holdings = useHoldings();
   const benchmark = useBenchmark();
-  const { benchmark_label } = useProfile();
   const universe = useWorkspaceStore((s) => s.universe);
-  const allocations = useWorkspaceStore((s) => s.allocations);
-  const setAllocations = useWorkspaceStore((s) => s.setAllocations);
-  useEffect(() => {
-    if (!universe) return;
+  return useMemo(() => {
+    if (!universe) return [];
     const onUniverse = (weights: Weights) =>
       round4(Object.fromEntries(universe.symbols.map((s) => [s, weights[s] ?? 0])));
-    let next = [...allocations];
-    const upsert = (name: string, weights: Weights) => {
-      const row = { name, weights: onUniverse(weights) };
-      next = next.some((r) => r.name === name)
-        ? next.map((r) => (r.name === name ? row : r))
-        : [...next, row];
-    };
-
-    if (holdings.data) {
-      const { weights } = currentWeights(holdings.data.weights, universe.symbols);
-      if (weights) upsert(CURRENT_WEIGHTS, weights);
-    }
-    // a previous benchmark's row goes when the benchmark (and maybe its name) changes
-    const benchmarkNames = new Set([benchmark_label, 'Benchmark']);
-    next = next.filter((r) => !benchmarkNames.has(r.name) || r.name === benchmark.label);
+    const rows: AllocationRow[] = [];
+    const held = holdings.data && currentWeights(holdings.data.weights, universe.symbols).weights;
+    if (held) rows.push({ name: CURRENT_WEIGHTS, weights: onUniverse(held) });
     if (universe.symbols.includes(benchmark.ticker)) {
-      upsert(benchmark.label, { [benchmark.ticker]: 1 });
-    } else {
-      next = next.filter((r) => r.name !== benchmark.label);
+      rows.push({ name: benchmark.label, weights: onUniverse({ [benchmark.ticker]: 1 }) });
     }
+    return rows;
+  }, [holdings.data, universe, benchmark.ticker, benchmark.label]);
+};
 
-    if (JSON.stringify(next) !== JSON.stringify(allocations)) setAllocations(next);
-  }, [
-    holdings.data,
-    universe,
-    allocations,
-    setAllocations,
-    benchmark.ticker,
-    benchmark.label,
-    benchmark_label,
-  ]);
+/**
+ * The allocation grid as every page sees it: the rows the user or 'Optimize Portfolio' put in
+ * the store, then the reference rows it has no row of that name for (a row edited by the user
+ * is stored, and wins).
+ */
+export const useAllocations = (): AllocationRow[] => {
+  const stored = useWorkspaceStore((s) => s.allocations);
+  const reference = useReferenceRows();
+  return useMemo(
+    () => [...stored, ...reference.filter((r) => !stored.some((row) => row.name === r.name))],
+    [stored, reference]
+  );
+};
+
+/** Rows to store from an edited grid: the reference rows left as computed are not stored */
+export const storedRows = (rows: AllocationRow[], reference: AllocationRow[]): AllocationRow[] =>
+  rows.filter((row) => {
+    const ref = reference.find((r) => r.name === row.name);
+    return !ref || JSON.stringify(ref.weights) !== JSON.stringify(round4(row.weights));
+  });
+
+/** Allocation grid as {name: weights} */
+export const useAllocationMap = (): Record<string, Weights> => {
+  const allocations = useAllocations();
+  return useMemo(
+    () => Object.fromEntries(allocations.map((row) => [row.name, row.weights])),
+    [allocations]
+  );
 };
 
 /**
  * Allocations offered by the risk views (Risk Contribution, Value at Risk): the allocation
  * grid, then the latest weights of the backtest's optimization (Fund / Core / Overlay, the
- * weights of their last rebalancing) and the real portfolio's Current Weights from the
- * account, when the grid does not have them already.
+ * weights of their last rebalancing) when the grid has no row of that name.
  */
 export const useRiskAllocations = (): Record<string, Weights> => {
   const grid = useAllocationMap();
   const backtest = useWorkspaceStore((s) => s.backtest);
-  const universe = useWorkspaceStore((s) => s.universe);
-  const holdings = useHoldings();
   return useMemo(() => {
     const allocations: Record<string, Weights> = { ...grid };
     for (const name of ['Fund', 'Core', 'Overlay']) {
       const weights = latestWeights(backtest?.schedules[name]);
       if (weights && !(name in allocations)) allocations[name] = weights;
     }
-    if (holdings.data && universe && !(CURRENT_WEIGHTS in allocations)) {
-      const { weights } = currentWeights(holdings.data.weights, universe.symbols);
-      if (weights) allocations[CURRENT_WEIGHTS] = weights;
-    }
     return allocations;
-  }, [grid, backtest, holdings.data, universe]);
+  }, [grid, backtest]);
 };
 
 /**
@@ -132,14 +119,17 @@ export const useRiskAllocations = (): Record<string, Weights> => {
  * Fund / Core / Overlay, 'Rebalanced X' / 'Buy and Hold X' per allocation, the benchmark.
  */
 export const useSeriesNames = (includeHistorical: boolean): string[] => {
-  const allocations = useWorkspaceStore((s) => s.allocations);
+  const allocations = useAllocations();
   const backtest = useWorkspaceStore((s) => s.backtest);
   const universe = useWorkspaceStore((s) => s.universe);
   const benchmark = useBenchmark();
   return useMemo(() => {
     const names: string[] = includeHistorical ? [HISTORICAL] : [];
     if (backtest) names.push(...Object.keys(backtest.schedules));
-    for (const row of allocations) names.push(`Rebalanced ${row.name}`, `Buy and Hold ${row.name}`);
+    // the benchmark row's series would repeat the benchmark's own
+    for (const row of allocations.filter((r) => r.name !== benchmark.label)) {
+      names.push(`Rebalanced ${row.name}`, `Buy and Hold ${row.name}`);
+    }
     if (universe?.symbols.includes(benchmark.ticker)) names.push(benchmark.label);
     return names;
   }, [includeHistorical, allocations, backtest, universe, benchmark.ticker, benchmark.label]);
@@ -154,8 +144,12 @@ export const useWorkspacePayload = (
   const universe = useWorkspaceStore((s) => s.universe);
   const range = useWorkspaceStore((s) => s.ranges[rangeKey]);
   const backtest = useWorkspaceStore((s) => s.backtest);
-  const allocations = useAllocationMap();
+  const grid = useAllocationMap();
   const benchmark = useBenchmark();
+  // the benchmark row is left out: its Rebalanced / Buy and Hold series would repeat the benchmark's
+  const allocations = useMemo(() => {
+    return Object.fromEntries(Object.entries(grid).filter(([name]) => name !== benchmark.label));
+  }, [grid, benchmark.label]);
 
   return useMemo(() => {
     if (!universe) return null;

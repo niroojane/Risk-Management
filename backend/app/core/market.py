@@ -10,6 +10,7 @@ from functools import lru_cache
 from typing import Dict, List, Tuple
 
 from src import MultiAsset
+from src.Allocations import benchmark_name
 from src.Yahoo_API import UCITS_UNIVERSE
 
 from .config import settings
@@ -85,7 +86,7 @@ def benchmark_of(request=None) -> Tuple[str, str]:
     profile = get_profile()
     ticker = getattr(request, 'benchmark_ticker', None) or profile.benchmark_ticker
     label = getattr(request, 'benchmark_label', None) \
-        or (profile.benchmark_label if ticker == profile.benchmark_ticker else 'Benchmark')
+        or benchmark_name(ticker, profile.benchmark_ticker, profile.benchmark_label)
     return label, ticker
 
 

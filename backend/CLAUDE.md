@@ -45,7 +45,8 @@ src/                         # one folder up, made importable by app/__init__.py
 ├── MultiAsset.py            # Multi-asset trades, ledger, holdings, P&L
 ├── Yahoo_API.py             # yfinance prices, FX, search, details
 ├── PositionHandler.py       # Update Files (Quantities / Positions)
-└── PortfolioAnalytics.py    # Whole-grid computations of the app (constraints, optimization, VaR, asset metrics)
+├── PortfolioAnalytics.py    # Whole-grid computations of the app (constraints, optimization, VaR, asset metrics)
+└── Allocations.py           # Reference allocations (Current Weights, benchmark row, latest schedule weights), benchmark naming
 ```
 Synchronous CPU functions with no I/O. Controllers extend `AnalyticsController` (`controllers/base.py`), or `WorkspaceController` for views that need the workspace. `AnalyticsController` loads prices through `PriceService.get_price_frame()` and runs the computation in a thread (`_compute`, which turns a ValueError into HTTP 400). A change in `src/` changes the notebooks too: run the backend tests and check the notebooks. Allocation grids are index = names, columns = symbols.
 

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Prerequisite } from '@/components/ui';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { useAllocations } from '@/hooks/useWorkspace';
 
 /** Renders children once 'Get Prices' has loaded the universe */
 export const RequireUniverse = ({ children }: { children: ReactNode }) => {
@@ -19,7 +20,7 @@ export const RequireUniverse = ({ children }: { children: ReactNode }) => {
 
 /** Renders children once the allocation grid has rows ('Optimize Portfolio') */
 export const RequireAllocations = ({ children }: { children: ReactNode }) => {
-  const allocations = useWorkspaceStore((s) => s.allocations);
+  const allocations = useAllocations();
   return (
     <RequireUniverse>
       {allocations.length === 0 ? (

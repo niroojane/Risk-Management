@@ -63,6 +63,8 @@ Routes mirror the notebook tabs (`src/routes/routes.config.ts`). Groups render a
 | `/risk/volatility/{contribution,trajectory,tracking-error}`, `/risk/var/{simulation,history}` | Risk Analysis | `/risk/*`, `/metrics/var` |
 | `/market-risk/{pca,correlation,drivers}` | Market Risk | `/market-risk/{pca-analysis,correlation-analysis,drivers,regimes}` |
 
+The allocation grid every page reads is `useAllocations()`: the stored rows (user / Optimize) plus the reference rows computed by `useReferenceRows()` ('Current Weights', the benchmark row), never stored; an edited reference row is stored and wins. The benchmark (`useBenchmark`) is the ticker picked in Investment Universe, else the profile's, and is sent with every request (`benchmark_ticker` / `benchmark_label`).
+
 Workspace views send the named series with `useWorkspacePayload`: the allocations, the Fund / Core / Overlay schedules, the benchmark and the Historical Portfolio. Results come back as pandas frames in split layout (`Frame`: `index`, `columns`, `data`).
 
 ### Charts

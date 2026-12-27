@@ -223,12 +223,22 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     }),
     {
       name: 'risk-management-workspace',
-      version: 3,
+      version: 4,
       // v1 universes have no `selected` list: load prices again. Before v3 the Yahoo universe
       // was the US ETFs: start again from the profile's default (the UCITS ETFs of the regimes)
       migrate: (persisted, version) => {
-        const state = { ...(persisted as WorkspaceState), universe: null };
-        return version < 3 ? { ...state, yahooTickers: null, unchecked: [] } : state;
+        let state = { ...(persisted as WorkspaceState), universe: null };
+        if (version < 3) state = { ...state, yahooTickers: null, unchecked: [] };
+        // v3 stored the Current Weights and benchmark rows; they are computed now
+        const reference = new Set(['Current Weights', 'Benchmark', 'Bitcoin']);
+        const keep = (rows: AllocationRow[] = []) => rows.filter((r) => !reference.has(r.name));
+        return version < 4
+          ? {
+              ...state,
+              allocations: keep(state.allocations),
+              optimizedAllocations: keep(state.optimizedAllocations),
+            }
+          : state;
       },
       merge: (persisted, current) =>
         withEndToday({ ...current, ...(persisted as Partial<WorkspaceState>) }),

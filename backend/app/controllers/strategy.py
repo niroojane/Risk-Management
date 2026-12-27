@@ -1,4 +1,5 @@
 """Strategy tab: portfolio optimization and the rolling backtest"""
+import logging
 from datetime import datetime, timezone
 from typing import List
 
@@ -16,6 +17,8 @@ from src import Regime
 from src.Backtest import run_backtest
 from src.Rebalancing import rebalanced_portfolio
 from src.Workspace import clean_prices
+
+logger = logging.getLogger(__name__)
 
 
 def _weight_rows(constraints: List[WeightConstraint]):
@@ -87,6 +90,20 @@ class StrategyController(AnalyticsController):
             if request.benchmark else None
         )
 
+        # The benchmark series even when its ticker is not optimized (e.g. a held asset picked as
+        # the benchmark): its prices are loaded on their own
+        benchmark = benchmark_of(request)
+        benchmark_prices = None
+        if benchmark[1] not in prices.columns:
+            try:
+                extra = await self._price_service.get_price_frame(
+                    symbols=[benchmark[1]], start_date=request.start_date,
+                    end_date=request.end_date, use_cache=request.use_cache)
+                if benchmark[1] in extra.columns:
+                    benchmark_prices = extra[benchmark[1]].astype(float).sort_index()
+            except Exception as exc:  # the backtest runs without the benchmark series
+                logger.warning("Benchmark %s prices not loaded: %s", benchmark[1], exc)
+
         # Regime strategies: weights from their scenario's regime model, blended as the others
         wanted = [request.objective] + [o.objective for o in request.overlays]
         regime_messages, schedules = [], {}
@@ -104,7 +121,8 @@ class StrategyController(AnalyticsController):
             weight_constraints=_weight_rows(request.constraints),
             risk_constraints=request.risk_constraints.as_dict() if request.risk_constraints else None,
             bench_weights=bench_weights,
-            benchmark=benchmark_of(request),
+            benchmark=benchmark,
+            benchmark_prices=benchmark_prices,
             calendar_annualization=profile.name == MULTI_ASSET,
             schedules=schedules,
         )

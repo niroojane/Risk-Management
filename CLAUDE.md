@@ -22,6 +22,7 @@ Shared by the notebooks, Streamlit and the web app backend. Submodules load on f
 - **Account.py**: Crypto holdings, positioning, P&L history, history merge
 - **MultiAsset.py**: Multi-asset trades, average-cost ledger with fees and FX, holdings and P&L tables
 - **PortfolioAnalytics.py**: Whole allocation grids for the web app: constraints from the UI, optimization, VaR, per-asset metrics
+- **Allocations.py**: Reference allocations shared by the notebooks and the backend: Current Weights, the benchmark row (benchmark picked in Investment Universe, `benchmark_name`), latest Fund / Core / Overlay weights, the assets the optimization runs on (picked tickers; held assets and the benchmark only join for the P&L and risk views). The web frontend mirrors these rules in `useReferenceRows` / `useAllocations`
 
 - **Binance_API.py**: Binance API interactions (market data, prices, positions, trades); its module functions are shared with the backend services
 - **Yahoo_API.py**: Yahoo Finance search, prices, ticker details, FX conversion to a base currency; the predefined universes (`UCITS_UNIVERSE`, the default, and `US_ETF_UNIVERSE`)
@@ -35,7 +36,7 @@ Shared by the notebooks, Streamlit and the web app backend. Submodules load on f
 - **Stock_Data.py**: Legacy Yahoo Finance close loader
 - **Git.py**: GitHub API integration for pushing Excel reports to the repository
 - **PPTx.py**: PowerPoint export (optional dependency)
-- **Crypto_App.py** (project root): the Crypto App UI as an importable module
+- The Crypto App UI lives in the notebook itself (`display_crypto_app()` in its app cell)
 
 ### Web App (`backend/` + `frontend/`)
 
@@ -58,7 +59,7 @@ Shared by the notebooks, Streamlit and the web app backend. Submodules load on f
 
 ### State Management (notebooks)
 
-The notebook apps use global variables in `Crypto_App.py` to maintain state across widget interactions:
+The notebook apps use global variables in their app cell to maintain state across widget interactions:
 - `prices`, `returns_to_use`: Market data
 - `dataframe`: Cleaned price data
 - `rolling_optimization`: Time-series of optimal allocations
@@ -168,7 +169,7 @@ grid.data = pd.concat([grid.data, new_row])
 
 ### Adding New Optimization Objectives
 1. Define objective function in `RiskMetrics.Portfolio.optimize()`
-2. Add to `dico_strategies` in `Crypto_App.display_crypto_app()`
+2. Add to `dico_strategies` in `display_crypto_app()` (Crypto App notebook)
 3. Function should take `weights` and return scalar to minimize
 4. For the web app: port it to `backend/app/services/analytics/risk_metrics.py` and add it to the `Objective` type of the frontend
 
