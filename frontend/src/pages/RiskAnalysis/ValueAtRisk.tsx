@@ -14,7 +14,7 @@ import {
   Toolbar,
   ViewStatus,
 } from '@/components/ui';
-import { apiErrorMessage, useAllocationMap } from '@/hooks/useWorkspace';
+import { apiErrorMessage, useRiskAllocations } from '@/hooks/useWorkspace';
 import { useSeriesPair } from '@/hooks/useSeriesPair';
 import { useChartTheme } from '@/hooks/useTheme';
 import { workspaceService } from '@/services/workspaceService';
@@ -69,7 +69,7 @@ const contributionTable = (result: VaRResult, fund: string, key: 'var' | 'cvar')
 const ValueAtRiskPage = () => {
   const universe = useWorkspaceStore((s) => s.universe)!;
   const range = useWorkspaceStore((s) => s.ranges.risk);
-  const allocations = useAllocationMap();
+  const allocations = useRiskAllocations();
   const names = Object.keys(allocations);
   const { fund, setFund } = useSeriesPair('var', names, 'Optimal Portfolio', '');
   const symbols = universe.symbols;

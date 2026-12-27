@@ -1,5 +1,6 @@
 import { workspaceService } from '@/services/workspaceService';
 import type { OptimizeParams } from '@/services/workspaceService';
+import { optimizationSymbols } from '@/store/workspaceStore';
 import type { AllocationRow, DateRange, LoadedUniverse } from '@/store/workspaceStore';
 import type {
   ConstraintSign,
@@ -9,8 +10,8 @@ import type {
   RiskType,
   StrategyKey,
   WeightConstraint,
-  Weights,
 } from '@/types/workspace';
+import { currentWeights, round4 } from '@/utils/weights';
 
 export const STRATEGY_OPTIONS: { value: Objective; label: string }[] = [
   { value: 'minimum_variance', label: 'Minimum Variance' },
@@ -85,9 +86,6 @@ export const newAllocationName = (rows: AllocationRow[]) => {
   return `Allocation ${n}`;
 };
 
-const round4 = (weights: Weights): Weights =>
-  Object.fromEntries(Object.entries(weights).map(([s, w]) => [s, Math.round(w * 1e4) / 1e4]));
-
 /** Risk limits measured against the benchmark allocation (the volatility limit is not) */
 export const needsBenchmark = (row: RiskConstraintRow) => row.risk !== 'volatility';
 
@@ -114,7 +112,12 @@ export interface OptimizeInput {
 export const optimizeGrid = async (input: OptimizeInput) => {
   const { universe, range, constraints, riskConstraints, allocations, benchmark, frequency } =
     input;
-  const base = { symbols: universe.symbols, start_date: range.start, end_date: range.end };
+  // optimized on the picked tickers; the held assets only in the universe get no weight
+  const base = {
+    symbols: optimizationSymbols(universe),
+    start_date: range.start,
+    end_date: range.end,
+  };
   const benchWeights = allocations.find((a) => a.name === benchmark)?.weights ?? null;
   const messages: string[] = [];
 
@@ -188,16 +191,10 @@ export const optimizeGrid = async (input: OptimizeInput) => {
   // The real portfolio's weights today, rescaled to 100% over the held assets the universe
   // has prices for (cash and the assets without a price are left out)
   try {
-    const { weights } = (await workspaceService.holdings()).data;
-    const held = Object.entries(weights).filter(([, w]) => w > 0);
-    const priced = held.filter(([t]) => universe.symbols.includes(t));
-    const total = priced.reduce((sum, [, w]) => sum + w, 0);
-    if (total > 0) {
-      rows.push({
-        name: 'Current Weights',
-        weights: round4(Object.fromEntries(priced.map(([t, w]) => [t, w / total]))),
-      });
-      const missing = held.filter(([t]) => !universe.symbols.includes(t)).map(([t]) => t);
+    const held = (await workspaceService.holdings()).data.weights;
+    const { weights, missing } = currentWeights(held, universe.symbols);
+    if (weights) {
+      rows.push({ name: 'Current Weights', weights });
       if (missing.length) {
         messages.push(
           `ℹ️ Current Weights: no price for ${missing.join(', ')}, the other positions are rescaled to 100%.`

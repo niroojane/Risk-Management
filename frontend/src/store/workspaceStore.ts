@@ -35,6 +35,14 @@ export interface LoadedUniverse {
   excluded: string[];
 }
 
+/**
+ * Assets the optimizer and the backtest work on: the tickers picked in the universe (the
+ * account's assets that only joined it for the P&L and risk views are left out), or every
+ * loaded asset when fewer than two picked ones have prices.
+ */
+export const optimizationSymbols = (universe: LoadedUniverse): string[] =>
+  universe.selected.length >= 2 ? universe.selected : universe.symbols;
+
 export type RangeKey = 'perf' | 'risk' | 'market' | 'expost';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -65,6 +73,10 @@ interface WorkspaceState {
   nCrypto: number;
   startDate: string;
   unchecked: string[];
+  /** Held assets left out of 'Get Prices' (Held Assets table) */
+  heldUnchecked: string[];
+  /** Benchmark picked in Investment Universe (null: the profile's) */
+  benchmarkTicker: string | null;
   /** Multi-asset universe (null: the profile's default universe) */
   yahooTickers: UniverseTicker[] | null;
   universe: LoadedUniverse | null;
@@ -94,6 +106,8 @@ interface WorkspaceState {
   setNCrypto: (n: number) => void;
   setStartDate: (date: string) => void;
   toggleTicker: (ticker: string) => void;
+  toggleHeld: (ticker: string) => void;
+  setBenchmarkTicker: (ticker: string | null) => void;
   setYahooTickers: (tickers: UniverseTicker[] | null) => void;
   setUniverse: (universe: LoadedUniverse) => void;
   setRange: (key: RangeKey, range: DateRange) => void;
@@ -129,6 +143,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       nCrypto: 20,
       startDate: DEFAULT_START,
       unchecked: [],
+      heldUnchecked: [],
+      benchmarkTicker: null,
       yahooTickers: null,
       universe: null,
       ranges: {
@@ -162,6 +178,13 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             ? state.unchecked.filter((t) => t !== ticker)
             : [...state.unchecked, ticker],
         })),
+      toggleHeld: (ticker) =>
+        set((state) => ({
+          heldUnchecked: state.heldUnchecked.includes(ticker)
+            ? state.heldUnchecked.filter((t) => t !== ticker)
+            : [...state.heldUnchecked, ticker],
+        })),
+      setBenchmarkTicker: (benchmarkTicker) => set({ benchmarkTicker }),
       setYahooTickers: (yahooTickers) => set({ yahooTickers }),
       // New prices invalidate constraints / overlays / risk limits that may reference dropped tickers
       setUniverse: (universe) =>

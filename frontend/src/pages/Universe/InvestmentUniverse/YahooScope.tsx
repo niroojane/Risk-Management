@@ -16,13 +16,14 @@ import {
 } from '@/components/ui';
 import { DataTable } from '@/components/data';
 import { PROFILE_KEY, useProfile } from '@/hooks/useProfile';
-import { apiErrorMessage, useView } from '@/hooks/useWorkspace';
+import { apiErrorMessage, useBenchmark, useView } from '@/hooks/useWorkspace';
 import { profileService } from '@/services/profileService';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import type { Profile, UniverseTicker } from '@/types/profile';
 import type { Frame } from '@/types/workspace';
 import { LoadStatus } from './LoadUniverse';
 import { useLoadUniverse } from './useLoadUniverse';
+import { BENCHMARK_ROW, BenchmarkNote, BenchmarkRadio } from './BenchmarkPick';
 
 const AUTO = '';
 
@@ -53,6 +54,7 @@ export const YahooScope = () => {
     [profile.asset_classes, tickers]
   );
   const load = useLoadUniverse();
+  const benchmarkTicker = useBenchmark().ticker;
 
   const setTickers = (next: UniverseTicker[]) => setYahooTickers(next);
   const remove = (ticker: string) => setTickers(tickers.filter((t) => t.ticker !== ticker));
@@ -161,6 +163,7 @@ export const YahooScope = () => {
           </Notice>
         )}
         <LoadStatus load={load} />
+        <BenchmarkNote />
 
         <div
           className="overflow-auto rounded-md border border-border"
@@ -170,6 +173,7 @@ export const YahooScope = () => {
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
                 <th className="px-3 py-2 text-left">Selected</th>
+                <th className="px-3 py-2 text-left">Benchmark</th>
                 <th className="px-3 py-2 text-left">Ticker</th>
                 <th className="px-3 py-2 text-left">Name</th>
                 <th className="px-3 py-2 text-left">Currency</th>
@@ -180,12 +184,15 @@ export const YahooScope = () => {
             {grouped.map(({ assetClass, rows }) => (
               <tbody key={assetClass} className="divide-y divide-border">
                 <tr className="bg-muted/50">
-                  <td colSpan={6} className="px-3 py-1.5 font-semibold text-foreground">
+                  <td colSpan={7} className="px-3 py-1.5 font-semibold text-foreground">
                     {assetClass} ({rows.length})
                   </td>
                 </tr>
                 {rows.map(({ ticker }) => (
-                  <tr key={ticker} className="hover:bg-accent/50">
+                  <tr
+                    key={ticker}
+                    className={ticker === benchmarkTicker ? BENCHMARK_ROW : 'hover:bg-accent/50'}
+                  >
                     <td className="px-3 py-1.5">
                       <input
                         type="checkbox"
@@ -193,6 +200,9 @@ export const YahooScope = () => {
                         onChange={() => toggleTicker(ticker)}
                         aria-label={`Select ${ticker}`}
                       />
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <BenchmarkRadio ticker={ticker} />
                     </td>
                     <td className="px-3 py-1.5 font-medium">{ticker}</td>
                     <td className="px-3 py-1.5">{cell(detailFrame, ticker, 'Name') ?? '—'}</td>

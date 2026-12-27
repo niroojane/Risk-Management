@@ -414,12 +414,14 @@ MUTED_COLOR = '#9ca3af'
 TOP_ROWS = 15
 
 
-def contribution_rows(frame, series, group=True, top=TOP_ROWS):
+def contribution_rows(frame, series, group=True, top=TOP_ROWS, sort_by=None):
     """One row per row of `frame` ('Total' left out) and one column per series, largest
     first. A series is a dict: 'name', 'column', and 'scale' (the column is divided by it)
     or 'share_of' (divided by the 'Total' row of that column: the parts then add up to 1).
     Rows that are 0 in every series are dropped. With `group`, the rows after the first
-    top - 1 are added up into one 'Others (n)' row."""
+    top - 1 are added up into one 'Others (n)' row. With `sort_by` (a series name), the rows
+    kept are then ordered from the highest value of that series to the lowest (largest
+    contributor first, hedges last), 'Others' at the end."""
     total = frame.loc['Total'] if 'Total' in frame.index else None
     if isinstance(total, pd.DataFrame):
         total = total.iloc[0]
@@ -439,10 +441,13 @@ def contribution_rows(frame, series, group=True, top=TOP_ROWS):
     rows = pd.DataFrame(data, index=body.index)
     rows = rows.loc[(rows != 0).any(axis=1)]
     rows = rows.loc[rows.abs().max(axis=1).sort_values(ascending=False, kind='stable').index]
+    def ordered(kept):
+        return kept if sort_by is None else kept.sort_values(sort_by, ascending=False, kind='stable')
+
     if group and len(rows) > top:
         rest = rows.iloc[top - 1:]
-        rows = pd.concat([rows.iloc[:top - 1], rest.sum().to_frame(f'Others ({len(rest)})').T])
-    return rows
+        return pd.concat([ordered(rows.iloc[:top - 1]), rest.sum().to_frame(f'Others ({len(rest)})').T])
+    return ordered(rows)
 
 
 def _hover(labels, rows, value_format, label_key):
@@ -494,7 +499,8 @@ def risk_decomposition_panel(frame, weight_column, weight_name, total_name, titl
 
     series = [part('Idiosyncratic', 'Idiosyncratic Risk'), part('Correlation', 'Correlation'),
               part(total_name, 'Vol Contribution'), {'name': weight_name, 'column': weight_column, 'scale': 100}]
-    rows = contribution_rows(frame, series)
+    # highest risk contributor first
+    rows = contribution_rows(frame, series, sort_by=total_name)
     labels = list(rows.index)
     customdata, template = _hover(labels, rows, '.2%', 'x')
     separate = not normalized
@@ -537,10 +543,11 @@ def risk_decomposition_panel(frame, weight_column, weight_name, total_name, titl
     return panel
 
 
-def frame_bars_panel(frame, series, title, subtitle=None, group=True, colors=None, value_format=',.2f'):
+def frame_bars_panel(frame, series, title, subtitle=None, group=True, colors=None, value_format=',.2f',
+                     sort_by=None):
     """Horizontal bars of some columns of a table (series: see contribution_rows), one
     group of bars per row, largest row at the top; the smallest rows grouped as 'Others'"""
-    rows = contribution_rows(frame, series, group=group)
+    rows = contribution_rows(frame, series, group=group, sort_by=sort_by)
     labels = list(rows.index)
     customdata, template = _hover(labels, rows, value_format, 'y')
     colors = colors or CHART_PALETTE
@@ -675,7 +682,7 @@ def display_risk_contribution(contribution, excess, benchmark, mode='Chart', sca
             frame_bars_panel(excess, PNL_SERIES, f'Excess P&L vs {benchmark}', _pnl_line(excess)),
             frame_bars_panel(excess, [{'name': 'Beta contribution', 'column': 'Beta Contribution'}],
                              'Beta contribution', f'Total: {beta:,.2f}' if beta is not None else None,
-                             colors=[CHART_PALETTE[4]]),
+                             colors=[CHART_PALETTE[4]], sort_by='Beta contribution'),
         ]).show()
     else:
         display(display_scrollable_df(excess))

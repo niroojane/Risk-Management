@@ -29,8 +29,15 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 /**
  * Rows of `frame` ('Total' left out) with one value per series, largest first. With
  * `group`, the rows after the first TOP_ROWS - 1 are added up into one 'Others' bar.
+ * With `sortBy` (a series index), the rows kept are then ordered from the highest value of
+ * that series to the lowest (largest contributor first, hedges last), 'Others' at the end.
  */
-export const barRows = (frame: Frame, series: BarSeries[], group = true): BarRow[] => {
+export const barRows = (
+  frame: Frame,
+  series: BarSeries[],
+  group = true,
+  sortBy?: number
+): BarRow[] => {
   const totalRow = frame.index.indexOf('Total');
   const divisor = (s: BarSeries) => {
     const j = s.shareOf ? frame.columns.indexOf(s.shareOf) : -1;
@@ -49,10 +56,12 @@ export const barRows = (frame: Frame, series: BarSeries[], group = true): BarRow
     .filter((r) => r.label !== 'Total' && r.values.some((v) => v !== 0));
   const size = (r: BarRow) => Math.max(...r.values.map(Math.abs));
   rows.sort((a, b) => size(b) - size(a));
-  if (!group || rows.length <= TOP_ROWS) return rows;
+  const ordered = (kept: BarRow[]) =>
+    sortBy === undefined ? kept : [...kept].sort((a, b) => b.values[sortBy] - a.values[sortBy]);
+  if (!group || rows.length <= TOP_ROWS) return ordered(rows);
   const rest = rows.slice(TOP_ROWS - 1);
   return [
-    ...rows.slice(0, TOP_ROWS - 1),
+    ...ordered(rows.slice(0, TOP_ROWS - 1)),
     {
       label: `Others (${rest.length})`,
       values: series.map((_, k) => rest.reduce((sum, r) => sum + r.values[k], 0)),

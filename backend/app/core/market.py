@@ -74,10 +74,19 @@ MULTI_ASSET_PROFILE = MarketProfile(
     quantities_file='Quantities2',
     trades_file='Trade History2',
     current_portfolio_file='Current Portfolio2',
-    include_holdings_in_universe=False,
     default_universe={k: list(v) for k, v in UCITS_UNIVERSE.items()},
     regime_strategies=True,
 )
+
+
+def benchmark_of(request=None) -> Tuple[str, str]:
+    """(name, ticker) of the benchmark series: the one picked in Investment Universe (sent with
+    the request), else the profile's. A picked ticker other than the profile's is named 'Benchmark'."""
+    profile = get_profile()
+    ticker = getattr(request, 'benchmark_ticker', None) or profile.benchmark_ticker
+    label = getattr(request, 'benchmark_label', None) \
+        or (profile.benchmark_label if ticker == profile.benchmark_ticker else 'Benchmark')
+    return label, ticker
 
 
 @lru_cache()

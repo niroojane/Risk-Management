@@ -68,6 +68,9 @@ export interface AnalyticsPayload {
   symbols: string[];
   start_date: string;
   end_date: string;
+  /** Benchmark picked in Investment Universe (the profile's when left out) */
+  benchmark_ticker?: string;
+  benchmark_label?: string;
 }
 
 export interface WorkspacePayload extends AnalyticsPayload {

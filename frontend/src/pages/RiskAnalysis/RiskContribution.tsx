@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { Panel, RangeFields, RunButton, SelectField, Toolbar, ViewStatus } from '@/components/ui';
 import { DataTable, PALETTE, formatValue } from '@/components/data';
-import { useAllocationMap, useView } from '@/hooks/useWorkspace';
+import { useRiskAllocations, useView } from '@/hooks/useWorkspace';
 import { useSeriesPair } from '@/hooks/useSeriesPair';
 import { workspaceService } from '@/services/workspaceService';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -60,7 +60,7 @@ const RiskContributionPage = () => {
   const range = useWorkspaceStore((s) => s.ranges.risk);
   const pnlFrequency = useWorkspaceStore((s) => s.pnlFrequency);
   const setPnlFrequency = useWorkspaceStore((s) => s.setPnlFrequency);
-  const allocations = useAllocationMap();
+  const allocations = useRiskAllocations();
   const names = Object.keys(allocations);
   const pair = useSeriesPair('risk-contribution', names, 'Optimal Portfolio', 'Equal Weighted');
 
@@ -161,6 +161,7 @@ const RiskContributionPage = () => {
                   title="Beta contribution"
                   subtitle={totalLine(data.excess, 'Beta Contribution')}
                   series={BETA_SERIES}
+                  sortBy={0}
                   colors={BETA_COLORS}
                   height={CHART_HEIGHT}
                 />

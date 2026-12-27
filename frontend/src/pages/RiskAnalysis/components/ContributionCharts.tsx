@@ -30,6 +30,8 @@ interface FrameBarsProps {
   subtitle?: string;
   /** Plot height; by default it grows with the number of rows */
   height?: number;
+  /** Order the bars from the highest value of this series to the lowest */
+  sortBy?: number;
 }
 
 /** Horizontal bars of some columns of a table, one group of bars per row */
@@ -43,10 +45,11 @@ export const FrameBars = ({
   stacked = false,
   subtitle,
   height,
+  sortBy,
 }: FrameBarsProps) => {
   const theme = useChartTheme();
   const names = useAssetNames(frame.index);
-  const rows = useMemo(() => barRows(frame, series, group), [frame, series, group]);
+  const rows = useMemo(() => barRows(frame, series, group, sortBy), [frame, series, group, sortBy]);
   const option = useMemo(
     () =>
       barOption(
@@ -146,7 +149,8 @@ export const RiskDecompositionChart = ({
       { name: weightName, column: weightColumn, scale: 100 },
     ];
   }, [scale, weightColumn, weightName, totalName]);
-  const rows = useMemo(() => barRows(frame, series), [frame, series]);
+  // highest risk contributor first (series 2: the total contribution)
+  const rows = useMemo(() => barRows(frame, series, true, 2), [frame, series]);
   const option = useMemo(
     () =>
       decompositionOption(

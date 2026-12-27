@@ -73,7 +73,7 @@ const TrackingErrorPage = () => {
             frame={data.tracking_error}
             title="Ex Ante Tracking Error"
             format="percent"
-            visible={[HISTORICAL, 'Fund']}
+            visible={[HISTORICAL, 'Fund', 'Core']}
           />
           {decomposition && (
             <DecompositionCharts

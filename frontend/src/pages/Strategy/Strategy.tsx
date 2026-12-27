@@ -16,7 +16,7 @@ import {
 import { useProfile } from '@/hooks/useProfile';
 import { apiErrorMessage, useBenchmark, useView, useWorkspacePayload } from '@/hooks/useWorkspace';
 import { workspaceService } from '@/services/workspaceService';
-import { useWorkspaceStore } from '@/store/workspaceStore';
+import { optimizationSymbols, useWorkspaceStore } from '@/store/workspaceStore';
 import type { ConstraintSign, RiskType, StrategyKey } from '@/types/workspace';
 import { frameFromRecords } from '@/utils/frame';
 import { AssetMetricsTables } from '../shared/AssetMetricsTables';
@@ -42,9 +42,11 @@ import {
 
 const StrategyPage = () => {
   const store = useWorkspaceStore();
-  const HEADLINE = ['Fund', useBenchmark().label];
+  const benchmark = useBenchmark();
+  const HEADLINE = ['Fund', benchmark.label];
   const universe = store.universe!;
-  const symbols = universe.symbols;
+  // the optimizer and the backtest work on the picked tickers; the grid shows every loaded asset
+  const symbols = optimizationSymbols(universe);
   const allocationNames = store.allocations.map((a) => a.name);
 
   // Scenarios of the HMM Regime App, offered as 'Regime · <scenario>' strategies
@@ -108,6 +110,8 @@ const StrategyPage = () => {
       }
       return workspaceService.backtest({
         symbols,
+        benchmark_ticker: benchmark.ticker,
+        benchmark_label: benchmark.label,
         start_date: universe.start,
         end_date: universe.end,
         objective: store.objective,
@@ -257,7 +261,7 @@ const StrategyPage = () => {
         ) : (
           <AllocationGrid
             rows={store.allocations}
-            symbols={symbols}
+            symbols={universe.symbols}
             onChange={(rows) => store.setAllocations(rows)}
           />
         )}
@@ -270,7 +274,7 @@ const StrategyPage = () => {
                 ...store.allocations,
                 {
                   name: newAllocationName(store.allocations),
-                  weights: Object.fromEntries(symbols.map((s) => [s, 0])),
+                  weights: Object.fromEntries(universe.symbols.map((s) => [s, 0])),
                 },
               ])
             }

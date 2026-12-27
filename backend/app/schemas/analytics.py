@@ -14,6 +14,14 @@ class AnalyticsRequest(BaseModel):
     start_date: datetime = Field(..., description="Start date of the price history")
     end_date: datetime = Field(..., description="End date of the price history")
     use_cache: bool = Field(True, description="Use cached prices if available")
+    benchmark_ticker: Optional[str] = Field(
+        None, description="Ticker of the benchmark series (picked in Investment Universe); the profile's by default")
+    benchmark_label: Optional[str] = Field(None, description="Name of the benchmark series")
+
+    @field_validator('benchmark_ticker')
+    @classmethod
+    def validate_benchmark(cls, v: Optional[str]) -> Optional[str]:
+        return v.strip().upper() or None if v else None
 
     @field_validator('symbols')
     @classmethod

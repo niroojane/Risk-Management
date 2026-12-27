@@ -10,7 +10,7 @@ from numpy.linalg import LinAlgError
 
 from app.common import to_payload
 from app.core.exceptions import DataValidationError
-from app.core.market import get_profile
+from app.core.market import benchmark_of, get_profile
 from app.schemas.analytics import AllocationsRequest, AnalyticsRequest
 from app.schemas.workspace import ViewResponse, WorkspaceRequest
 from app.services.account import PortfolioAccount
@@ -128,7 +128,7 @@ class WorkspaceController(AnalyticsController):
             include_bitcoin=request.include_bitcoin,
             positions=positions,
             historical_prices=historical_prices,
-            benchmark=(profile.benchmark_label, profile.benchmark_ticker),
+            benchmark=benchmark_of(request),
             cash=profile.cash_assets,
         )
 

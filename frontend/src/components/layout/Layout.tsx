@@ -1,7 +1,9 @@
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
+import { useSyncReferenceRows } from '@/hooks/useWorkspace';
 
 export const Layout = () => {
+  useSyncReferenceRows();
   return (
     <div className="flex min-h-screen bg-background">
       <Sidebar />

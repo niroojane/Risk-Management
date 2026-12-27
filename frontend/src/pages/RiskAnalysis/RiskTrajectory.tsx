@@ -68,7 +68,7 @@ const RiskTrajectoryPage = () => {
             frame={data.volatility}
             title="Ex Ante Volatility"
             format="percent"
-            visible={[HISTORICAL, 'Fund']}
+            visible={[HISTORICAL, 'Fund', 'Core']}
           />
           {decomposition && <DecompositionCharts view={decomposition} />}
         </Grid2>

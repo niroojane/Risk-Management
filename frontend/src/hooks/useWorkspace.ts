@@ -1,8 +1,10 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { useProfile } from '@/hooks/useProfile';
+import { workspaceService } from '@/services/workspaceService';
+import { currentWeights, latestWeights, round4 } from '@/utils/weights';
 import type { DateRange, RangeKey } from '@/store/workspaceStore';
 import type {
   Frame,
@@ -14,10 +16,19 @@ import type {
 
 export const HISTORICAL = 'Historical Portfolio';
 
-/** Benchmark series of the market ('Bitcoin' / BTCUSDT, 'Benchmark' / CSPX.L) */
+/**
+ * Benchmark series: the ticker picked in Investment Universe, else the market's ('Bitcoin' /
+ * BTCUSDT, 'Benchmark' / CSPX.L). A picked ticker other than the market's is named 'Benchmark'.
+ */
 export const useBenchmark = () => {
   const { benchmark_label, benchmark_ticker } = useProfile();
-  return { label: benchmark_label, ticker: benchmark_ticker };
+  const picked = useWorkspaceStore((s) => s.benchmarkTicker);
+  const ticker = picked ?? benchmark_ticker;
+  return {
+    ticker,
+    label: ticker === benchmark_ticker ? benchmark_label : 'Benchmark',
+    defaultTicker: benchmark_ticker,
+  };
 };
 
 /** Allocation grid as {name: weights} */
@@ -27,6 +38,93 @@ export const useAllocationMap = (): Record<string, Weights> => {
     () => Object.fromEntries(allocations.map((row) => [row.name, row.weights])),
     [allocations]
   );
+};
+
+export const CURRENT_WEIGHTS = 'Current Weights';
+
+/** The real portfolio from the account (one request shared by every page) */
+export const useHoldings = () =>
+  useQuery({
+    queryKey: ['account-holdings'],
+    queryFn: async () => (await workspaceService.holdings()).data,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+
+/**
+ * Keeps two reference rows in the allocation grid, so they are in the Strategy table and in
+ * every list built from the grid (Rebalanced / Buy and Hold series, risk views) without running
+ * 'Optimize Portfolio' again:
+ * - 'Current Weights': the real portfolio's weights over the loaded universe;
+ * - the benchmark ('Benchmark' / 'Bitcoin'): 100% in the benchmark picked in Investment Universe.
+ */
+export const useSyncReferenceRows = () => {
+  const holdings = useHoldings();
+  const benchmark = useBenchmark();
+  const { benchmark_label } = useProfile();
+  const universe = useWorkspaceStore((s) => s.universe);
+  const allocations = useWorkspaceStore((s) => s.allocations);
+  const setAllocations = useWorkspaceStore((s) => s.setAllocations);
+  useEffect(() => {
+    if (!universe) return;
+    const onUniverse = (weights: Weights) =>
+      round4(Object.fromEntries(universe.symbols.map((s) => [s, weights[s] ?? 0])));
+    let next = [...allocations];
+    const upsert = (name: string, weights: Weights) => {
+      const row = { name, weights: onUniverse(weights) };
+      next = next.some((r) => r.name === name)
+        ? next.map((r) => (r.name === name ? row : r))
+        : [...next, row];
+    };
+
+    if (holdings.data) {
+      const { weights } = currentWeights(holdings.data.weights, universe.symbols);
+      if (weights) upsert(CURRENT_WEIGHTS, weights);
+    }
+    // a previous benchmark's row goes when the benchmark (and maybe its name) changes
+    const benchmarkNames = new Set([benchmark_label, 'Benchmark']);
+    next = next.filter((r) => !benchmarkNames.has(r.name) || r.name === benchmark.label);
+    if (universe.symbols.includes(benchmark.ticker)) {
+      upsert(benchmark.label, { [benchmark.ticker]: 1 });
+    } else {
+      next = next.filter((r) => r.name !== benchmark.label);
+    }
+
+    if (JSON.stringify(next) !== JSON.stringify(allocations)) setAllocations(next);
+  }, [
+    holdings.data,
+    universe,
+    allocations,
+    setAllocations,
+    benchmark.ticker,
+    benchmark.label,
+    benchmark_label,
+  ]);
+};
+
+/**
+ * Allocations offered by the risk views (Risk Contribution, Value at Risk): the allocation
+ * grid, then the latest weights of the backtest's optimization (Fund / Core / Overlay, the
+ * weights of their last rebalancing) and the real portfolio's Current Weights from the
+ * account, when the grid does not have them already.
+ */
+export const useRiskAllocations = (): Record<string, Weights> => {
+  const grid = useAllocationMap();
+  const backtest = useWorkspaceStore((s) => s.backtest);
+  const universe = useWorkspaceStore((s) => s.universe);
+  const holdings = useHoldings();
+  return useMemo(() => {
+    const allocations: Record<string, Weights> = { ...grid };
+    for (const name of ['Fund', 'Core', 'Overlay']) {
+      const weights = latestWeights(backtest?.schedules[name]);
+      if (weights && !(name in allocations)) allocations[name] = weights;
+    }
+    if (holdings.data && universe && !(CURRENT_WEIGHTS in allocations)) {
+      const { weights } = currentWeights(holdings.data.weights, universe.symbols);
+      if (weights) allocations[CURRENT_WEIGHTS] = weights;
+    }
+    return allocations;
+  }, [grid, backtest, holdings.data, universe]);
 };
 
 /**
@@ -57,11 +155,14 @@ export const useWorkspacePayload = (
   const range = useWorkspaceStore((s) => s.ranges[rangeKey]);
   const backtest = useWorkspaceStore((s) => s.backtest);
   const allocations = useAllocationMap();
+  const benchmark = useBenchmark();
 
   return useMemo(() => {
     if (!universe) return null;
     return {
       symbols: universe.symbols,
+      benchmark_ticker: benchmark.ticker,
+      benchmark_label: benchmark.label,
       history_start: universe.start,
       start_date: range.start < universe.start ? universe.start : range.start,
       end_date: range.end,
@@ -71,7 +172,16 @@ export const useWorkspacePayload = (
       include_bitcoin: true,
       include_historical: includeHistorical,
     };
-  }, [universe, range, backtest, allocations, frequency, includeHistorical]);
+  }, [
+    universe,
+    range,
+    backtest,
+    allocations,
+    frequency,
+    includeHistorical,
+    benchmark.ticker,
+    benchmark.label,
+  ]);
 };
 
 /** Readable message from an API error (message + detail of the backend's error body) */

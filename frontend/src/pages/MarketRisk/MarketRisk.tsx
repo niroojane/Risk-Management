@@ -12,7 +12,7 @@ import {
 } from '@/components/ui';
 import { useView } from '@/hooks/useWorkspace';
 import { workspaceService } from '@/services/workspaceService';
-import { useWorkspaceStore } from '@/store/workspaceStore';
+import { optimizationSymbols, useWorkspaceStore } from '@/store/workspaceStore';
 import { useMarketRegime } from '@/hooks/useMarketRegime';
 import { RequireUniverse } from '../shared/Guards';
 import { RegimeField, RegimeLegend } from '../shared/RegimeField';
@@ -21,7 +21,7 @@ import { RegimeField, RegimeLegend } from '../shared/RegimeField';
 const MarketRiskPage = () => {
   const universe = useWorkspaceStore((s) => s.universe)!;
   const range = useWorkspaceStore((s) => s.ranges.market);
-  const symbols = universe.selected.length >= 2 ? universe.selected : universe.symbols;
+  const symbols = optimizationSymbols(universe);
   const [components, setComponents] = useState(Math.min(5, symbols.length));
   const [component, setComponent] = useState('PC1');
   const [closest, setClosest] = useState(5);

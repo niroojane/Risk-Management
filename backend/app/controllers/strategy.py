@@ -7,7 +7,7 @@ import pandas as pd
 from app.common import frame_to_dict, to_payload
 from app.controllers.base import AnalyticsController
 from app.core.exceptions import DataValidationError
-from app.core.market import MULTI_ASSET, get_profile
+from app.core.market import MULTI_ASSET, benchmark_of, get_profile
 from app.schemas.analytics import WeightConstraint
 from app.schemas.strategy import BacktestRequest, OptimizationData, OptimizationRequest, OptimizationResponse
 from app.schemas.workspace import ViewResponse
@@ -104,7 +104,7 @@ class StrategyController(AnalyticsController):
             weight_constraints=_weight_rows(request.constraints),
             risk_constraints=request.risk_constraints.as_dict() if request.risk_constraints else None,
             bench_weights=bench_weights,
-            benchmark=(profile.benchmark_label, profile.benchmark_ticker),
+            benchmark=benchmark_of(request),
             calendar_annualization=profile.name == MULTI_ASSET,
             schedules=schedules,
         )

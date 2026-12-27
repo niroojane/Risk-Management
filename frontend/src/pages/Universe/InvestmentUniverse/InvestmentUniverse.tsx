@@ -23,12 +23,15 @@ import { cumulativePerformance, pricesToFrame, windowFrame } from './universe';
 import { LoadStatus } from './LoadUniverse';
 import { useLoadUniverse } from './useLoadUniverse';
 import { YahooScope } from './YahooScope';
+import { HeldAssets } from './HeldAssets';
+import { BENCHMARK_ROW, BenchmarkNote, BenchmarkRadio } from './BenchmarkPick';
 
 /** Crypto: top N of the Binance market caps */
 const CryptoScope = () => {
   const { nCrypto, startDate, unchecked, setNCrypto, setStartDate, toggleTicker } =
     useWorkspaceStore();
   const load = useLoadUniverse();
+  const benchmarkTicker = useBenchmark().ticker;
 
   const marketCap = useQuery({
     queryKey: ['marketCap'],
@@ -37,7 +40,7 @@ const CryptoScope = () => {
   const topN = useMemo(
     () =>
       (marketCap.data ?? [])
-        .filter((item) => !item.long_name.includes('(bStocks'))   // Binance closes it with a full-width '）'
+        .filter((item) => !item.long_name.includes('(bStocks')) // Binance closes it with a full-width '）'
         .slice(0, nCrypto),
     [marketCap.data, nCrypto]
   );
@@ -62,6 +65,7 @@ const CryptoScope = () => {
       </Toolbar>
 
       <LoadStatus load={load} />
+      <BenchmarkNote />
 
       {marketCap.isLoading && <Loading text="Loading market caps..." />}
       {marketCap.error && <Notice tone="error">{apiErrorMessage(marketCap.error)}</Notice>}
@@ -74,6 +78,7 @@ const CryptoScope = () => {
             <thead className="sticky top-0 bg-muted">
               <tr>
                 <th className="px-3 py-2 text-left">Selected</th>
+                <th className="px-3 py-2 text-left">Benchmark</th>
                 <th className="px-3 py-2 text-left">Ticker</th>
                 <th className="px-3 py-2 text-left">Long name</th>
                 <th className="px-3 py-2 text-right">Close</th>
@@ -82,7 +87,10 @@ const CryptoScope = () => {
             </thead>
             <tbody className="divide-y divide-border">
               {topN.map((item) => (
-                <tr key={item.symbol} className="hover:bg-accent/50">
+                <tr
+                  key={item.symbol}
+                  className={item.symbol === benchmarkTicker ? BENCHMARK_ROW : 'hover:bg-accent/50'}
+                >
                   <td className="px-3 py-1.5">
                     <input
                       type="checkbox"
@@ -90,6 +98,9 @@ const CryptoScope = () => {
                       onChange={() => toggleTicker(item.symbol)}
                       aria-label={`Select ${item.symbol}`}
                     />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <BenchmarkRadio ticker={item.symbol} />
                   </td>
                   <td className="px-3 py-1.5 font-medium">{item.symbol}</td>
                   <td className="px-3 py-1.5">{item.long_name}</td>
@@ -151,6 +162,7 @@ const InvestmentUniverse = () => {
   return (
     <div className="space-y-6">
       {profile.name === 'multi_asset' ? <YahooScope /> : <CryptoScope />}
+      {profile.include_holdings_in_universe && <HeldAssets />}
 
       {universe && (
         <Panel title="Assets">
