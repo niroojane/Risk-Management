@@ -26,3 +26,6 @@ Thumbs.db
 
 # Module copy of the Crypto App notebook (the notebook is the version kept in the repo)
 /Crypto_App.py
+
+# HMM regime fits and index prices cached on disk (src/Regime.py)
+/.cache/

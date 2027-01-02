@@ -74,3 +74,16 @@ def sample_tickers():
     Sample ticker list for testing
     """
     return ['BTCUSDT', 'ETHUSDT', 'ADAUSDT', 'BNBUSDT', 'SOLUSDT']
+
+
+@pytest.fixture(autouse=True)
+def _regime_disk_cache(tmp_path, monkeypatch):
+    """Regime fits and index prices cached on disk by a test go to a temporary folder, never to the
+    project's .cache/ (fake index prices there would be read by the apps)"""
+    from src import Regime
+    monkeypatch.setattr(Regime, 'CACHE_DIR', str(tmp_path / 'regime-cache'))
+    Regime._regime_cache.clear()
+    Regime._fit_cache.clear()
+    yield
+    Regime._regime_cache.clear()
+    Regime._fit_cache.clear()

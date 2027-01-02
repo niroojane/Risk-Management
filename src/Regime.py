@@ -13,6 +13,8 @@
 import os
 import copy
 import json
+import pickle
+import hashlib
 import logging
 import datetime
 import warnings
@@ -246,14 +248,24 @@ def forward_filter(model, Z):
     Unlike model.predict_proba (forward-backward), row t only uses data up
     to t, so it is safe to trade on."""
     log_b = emission_loglik(model, Z)
-    log_a = np.log(np.maximum(model.transmat_, 1e-300))
-    log_alpha = np.empty_like(log_b)
+    transmat = np.maximum(model.transmat_, 1e-300)
+    log_a = np.log(transmat)
+    # Scaled recursion in probabilities (each row's emission likelihoods divided by their
+    # largest, each step normalized): the same filter as the log-space one, much faster. A step
+    # whose probabilities all underflow falls back to log space.
+    b = np.exp(log_b - log_b.max(axis=1, keepdims=True))
+    alpha = np.empty_like(log_b)
     a = np.log(np.maximum(model.startprob_, 1e-300)) + log_b[0]
-    log_alpha[0] = a - logsumexp(a)
+    alpha[0] = np.exp(a - logsumexp(a))
     for t in range(1, len(Z)):
-        a = logsumexp(log_alpha[t - 1][:, None] + log_a, axis=0) + log_b[t]
-        log_alpha[t] = a - logsumexp(a)
-    return np.exp(log_alpha)
+        a = (alpha[t - 1] @ transmat) * b[t]
+        total = a.sum()
+        if total > 0 and np.isfinite(total):
+            alpha[t] = a / total
+        else:
+            a = logsumexp(np.log(np.maximum(alpha[t - 1], 1e-300))[:, None] + log_a, axis=0) + log_b[t]
+            alpha[t] = np.exp(a - logsumexp(a))
+    return alpha
 
 
 def confirm_regimes(probs, min_prob=0.0, confirm=1):
@@ -279,7 +291,10 @@ def confirm_regimes(probs, min_prob=0.0, confirm=1):
 def run_regime_model(features, ref_returns, train_start, train_end, n_states=3, covariance_type='full',
                      n_iter=500, tol=1e-4, n_init=5, random_state=42, refit='Never (single fit)',
                      order_by=ORDER_OPTIONS[0], inference=INFERENCE_OPTIONS[0], min_prob=0.0, confirm=1,
-                     window=WINDOW_OPTIONS[0], window_years=5.0, match_states=False):
+                     window=WINDOW_OPTIONS[0], window_years=5.0, match_states=False, fit_cache=None):
+    """fit_cache: optional store of HMM fits (get(key) / set(key, fit)), keyed on the exact
+    training data and fit settings. A fit only uses the data up to its fit date, so with new data
+    the earlier fits are reused and only the filtering and the fits of new refit dates run."""
     feats = features.loc[pd.Timestamp(train_start):]
     train_end = pd.Timestamp(train_end)
     sliding = window == 'Sliding'
@@ -314,7 +329,14 @@ def run_regime_model(features, ref_returns, train_start, train_end, n_states=3, 
         if in_fit.sum() < min_obs:
             raise ValueError(f"Only {int(in_fit.sum())} observations in the window fitted on {fit_date.date()} "
                              "-- lengthen the sliding window.")
-        model, scaler, loglik = fit_hmm(values[in_fit], n_states, covariance_type, n_iter, tol, n_init, random_state)
+        fit_args = (n_states, covariance_type, n_iter, tol, n_init, random_state)
+        fit_key = _fit_key(values[in_fit], fit_args) if fit_cache is not None else None
+        fitted = fit_cache.get(fit_key) if fit_cache is not None else None
+        if fitted is None:
+            fitted = fit_hmm(values[in_fit], *fit_args)
+            if fit_cache is not None:
+                fit_cache.set(fit_key, fitted)
+        model, scaler, loglik = fitted
         Z = scaler.transform(values)
         means = scaler.inverse_transform(model.means_)   # state means in feature units
         if match_states and anchor is not None:
@@ -348,6 +370,13 @@ def run_regime_model(features, ref_returns, train_start, train_end, n_states=3, 
         'features': feats,
         'train_end': train_end,
     }
+
+
+def _fit_key(X, fit_args):
+    """Key of one HMM fit: a hash of its training matrix and fit settings (same inputs, same fit)"""
+    X = np.ascontiguousarray(X, dtype=float)
+    digest = hashlib.sha256(X.tobytes() + repr((X.shape, fit_args)).encode('utf-8')).hexdigest()
+    return f"hmm|{digest}"
 
 
 def select_n_states(features, train_start, train_end, max_states=6, covariance_type='full',
@@ -832,6 +861,81 @@ HMM_KEYS = ('features', 'frequency', 'smooth_window', 'vol_window', 'index', 'in
             'n_iter', 'tol', 'n_init', 'seed', 'train_start', 'train_end', 'refit', 'window', 'window_years',
             'inference', 'order_by', 'match_states', 'min_prob', 'confirm')
 _regime_cache = {}
+# Fits and index prices are also kept on disk, so a restarted backend or notebook kernel reuses
+# them: one file per fit (named by a hash of its key), index prices for the day they were loaded
+CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.cache', 'regimes')
+# files not used for that long are removed
+CACHE_MAX_AGE_DAYS = 30
+
+
+def _cache_path(kind, key):
+    return os.path.join(CACHE_DIR, f"{kind}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]}.pkl")
+
+
+def _cache_load(kind, key):
+    """Value stored on disk for `key`, or None (missing, unreadable or from another key)"""
+    path = _cache_path(kind, key)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, 'rb') as f:
+            stored_key, value = pickle.load(f)
+        if stored_key != key:
+            return None
+        os.utime(path)   # in use: kept by the CACHE_MAX_AGE_DAYS clean-up
+        return value
+    except Exception as e:   # an old or damaged file: computed again and overwritten
+        logger.warning("Regime cache %s not readable (%s)", path, e)
+        return None
+
+
+def _cache_save(kind, key, value):
+    """Stores `value` on disk (written to a temporary file first) and removes files older than
+    CACHE_MAX_AGE_DAYS; a cache that can't be written only costs a refit next time."""
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        path = _cache_path(kind, key)
+        with open(path + '.tmp', 'wb') as f:
+            pickle.dump((key, value), f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(path + '.tmp', path)
+        cutoff = datetime.datetime.now().timestamp() - CACHE_MAX_AGE_DAYS * 86400
+        for name in os.listdir(CACHE_DIR):
+            old = os.path.join(CACHE_DIR, name)
+            if os.path.getmtime(old) < cutoff:
+                os.remove(old)
+    except Exception as e:
+        logger.warning("Regime cache not written (%s)", e)
+
+
+class _FitCache:
+    """Single HMM fits of run_regime_model, in memory and on disk"""
+
+    def __init__(self):
+        self._memory = {}
+
+    def get(self, key):
+        if key not in self._memory:
+            self._memory[key] = _cache_load('hmm', key)
+        return self._memory[key]
+
+    def set(self, key, fitted):
+        self._memory[key] = fitted
+        _cache_save('hmm', key, fitted)
+
+    def clear(self):
+        self._memory.clear()
+
+
+_fit_cache = _FitCache()
+
+
+def clear_regime_cache():
+    """Forget every fit and index price, in memory and on disk"""
+    _regime_cache.clear()
+    _fit_cache.clear()
+    if os.path.isdir(CACHE_DIR):
+        for name in os.listdir(CACHE_DIR):
+            os.remove(os.path.join(CACHE_DIR, name))
 
 
 def regime_key(name):
@@ -865,12 +969,19 @@ def regime_scenarios(path=None):
 
 
 def load_index_prices(ticker, start):
-    """Prices of the index behind the Index features, in its own currency (never converted)."""
+    """Prices of the index behind the Index features, in its own currency (never converted).
+    Loaded from Yahoo once a day: later calls that day read them from the disk cache."""
+    key = f"{ticker}|{start}|{datetime.date.today()}"
+    cached = _cache_load('index', key)
+    if cached is not None:
+        return cached
     data = Yahoo_API.get_close([ticker], start=start, end=datetime.date.today())
     if data.empty:
         raise ValueError(f"No prices for the index {ticker}.")
     series = data.iloc[:, 0]
-    return series.where(series > 0).dropna()
+    series = series.where(series > 0).dropna()
+    _cache_save('index', key, series)
+    return series
 
 
 def fit_regimes(settings, prices=None, groups=None, index_prices=None):
@@ -879,7 +990,8 @@ def fit_regimes(settings, prices=None, groups=None, index_prices=None):
     groups: {asset class: tickers} of `prices`, for the asset-class basket features.
     index_prices: the index of the Index features (loaded from Yahoo when None).
     Fits are cached on the HMM settings and the data, so scenarios that only differ in their
-    strategies share one fit, and a second backtest doesn't refit."""
+    strategies share one fit, and a second backtest doesn't refit. The cache is kept on disk too
+    (CACHE_DIR): a restarted backend or notebook kernel reuses the fit until the data changes."""
     s = complete_settings(settings)
     uses_index = bool(set(s['features']) & set(INDEX_FEATURES))
     uses_baskets = bool(set(s['features']) - set(INDEX_FEATURES))
@@ -893,6 +1005,8 @@ def fit_regimes(settings, prices=None, groups=None, index_prices=None):
     if uses_baskets:
         key += f"|{json.dumps(groups, sort_keys=True)}|{prices.index[0]}|{prices.index[-1]}|{prices.shape}"
     if key not in _regime_cache:
+        _regime_cache[key] = _cache_load('fit', key)
+    if _regime_cache[key] is None:
         features = build_features(prices if uses_baskets else pd.DataFrame(), groups if uses_baskets else {},
                                   s['features'], vol_window=max(2, s['vol_window']),
                                   smooth_window=max(1, s['smooth_window']), frequency=s['frequency'],
@@ -904,7 +1018,9 @@ def fit_regimes(settings, prices=None, groups=None, index_prices=None):
             features, ref, s['train_start'], s['train_end'], n_states=s['n_states'], covariance_type=s['cov_type'],
             n_iter=s['n_iter'], tol=s['tol'], n_init=s['n_init'], random_state=s['seed'], refit=s['refit'],
             order_by=s['order_by'], inference=s['inference'], min_prob=s['min_prob'], confirm=max(1, s['confirm']),
-            window=s['window'], window_years=s['window_years'], match_states=s['match_states'])
+            window=s['window'], window_years=s['window_years'], match_states=s['match_states'],
+            fit_cache=_fit_cache)
+        _cache_save('fit', key, _regime_cache[key])
     return _regime_cache[key]
 
 
